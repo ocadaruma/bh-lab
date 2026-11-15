@@ -1268,10 +1268,10 @@ int main()
   }
   expect("the control release is silent", g_emitted.empty(), describe(g_emitted));
 
-  // --- borrowing: the cancel note works from the control zone ------------------------
-  // A3 sits in the control octave (C2 root), below the trigger zone. It still cancels
-  // the held borrowed chord: the revert is in place, and the press is consumed -- it
-  // neither identifies the scale nor sounds.
+  // --- borrowing: the cancel note fires only from the trigger zone ------------------
+  // A3 sits in the control octave (C2 root), below the trigger zone. It does NOT
+  // cancel the held borrowed chord: the press is treated as an ordinary control
+  // press -- silent, and the borrowed chord keeps sounding.
   reset(plugin, &timeline);
   {
     InputEvents setup;
@@ -1296,25 +1296,16 @@ int main()
     press.addNote(CLAP_EVENT_NOTE_ON, 0, 57, 0.8);  // A3, the un-borrowed top, in C2
     timeline.run(&press);
   }
-  {
-    const std::vector<Emitted> first = g_emitted;
-    const bool reverted = first.size() == 2 && !first[0].on && first[0].key == 71 &&
-                          first[1].on && first[1].key == 69;
-    expect("A3 in the control zone reverts the borrow in place (B4 off, A4 on)", reverted,
-           describe(first));
-  }
+  expect("A3 in the control zone does not revert the borrow (silent)", g_emitted.empty(),
+         describe(g_emitted));
   g_emitted.clear();
   {
     InputEvents release;
     release.addNote(CLAP_EVENT_NOTE_OFF, 0, 57, 0.0);  // A3
     timeline.run(&release);
   }
-  {
-    const std::vector<Emitted> first = g_emitted;
-    const bool restored = first.size() == 1 && !first[0].on && first[0].key == 69;
-    expect("releasing A3 goes quiet (A4 off, C4 E4 G4 stay silent)", restored,
-           describe(first));
-  }
+  expect("releasing A3 is silent (the borrowed chord keeps sounding)", g_emitted.empty(),
+         describe(g_emitted));
   g_emitted.clear();
   {
     InputEvents release;
@@ -1325,7 +1316,7 @@ int main()
     int offs = 0;
     for (const auto &e : g_emitted)
       if (!e.on) ++offs;
-    expect("releasing B4 stops C4 E4 G4 (3 offs)", offs == 3, describe(g_emitted));
+    expect("releasing B4 stops C4 E4 G4 B4 (4 offs)", offs == 4, describe(g_emitted));
   }
   g_emitted.clear();
   {

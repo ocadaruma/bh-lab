@@ -1151,16 +1151,9 @@ void handleEvent(Bhl *rc, const clap_event_header_t *hdr, const clap_output_even
     {
       const auto *note = reinterpret_cast<const clap_event_note_t *>(hdr);
 
-      // A cancel note reverts a held borrowed chord from below the trigger zone as
-      // well: the pressed note's pitch class selects the revert, not its position on
-      // the keyboard. (Trigger-zone keys run the same check inside triggerChord.)
-      // Contrary motion disables the revert altogether.
+      // Borrow reverts fire only from the trigger zone; the check runs inside
+      // triggerChord. Non-trigger presses never touch held borrowed chords.
       const Zone zone = zoneOf(rc, note->key);
-      if (zone != Zone::Trigger)
-      {
-        const ScaleSelection sel = decodeSelection(rc->selection.load(std::memory_order_relaxed));
-        if (!rc->contraryMotionEnabled() && undoBorrow(rc, sel, note, out)) break;
-      }
 
       switch (zone)
       {
