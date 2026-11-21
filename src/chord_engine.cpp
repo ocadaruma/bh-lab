@@ -13,17 +13,22 @@ struct FamilyDef
   const char *name;
   const char *shortName;
   int offsets[kScaleNoteCount];
-  int named[kStackedChordNotes];
+  int named[kStackedChordNotes];  // The even-degree chord, as intervals from the key.
+  int oddRootOffset;              // The odd-degree dim chord's root, offset from the key.
 };
 
-// The four C-root chord scales, from the Barry Harris method (see design.md). `named`
-// is the 4-note chord that belongs to the family; all four families share the
-// diminished chord {0, 3, 6, 9} (a Ddim in the C-root keys).
+// The five C-root chord scales. The first four are the Barry Harris method (see
+// design.md); `named` is the 4-note chord that belongs to the family, and the odd
+// degrees hold the diminished chord rooted two semitones above the key. The last is
+// the combination of two diminished chords: its even degrees hold the dim chord at the
+// key, its odd degrees the dim chord one semitone above, so keys 0, 1 and 2 give the
+// three distinct combinations (Cdim+C#dim, C#dim+Ddim, Ddim+Cdim).
 constexpr FamilyDef kFamilies[static_cast<int>(ScaleFamily::Count)] = {
-    {"major 6th dim", "6dim",   {0, 2, 4, 5, 7, 8, 9, 11}, {0, 4, 7, 9}},
-    {"minor 6th dim", "m6dim",  {0, 2, 3, 5, 7, 8, 9, 11}, {0, 3, 7, 9}},
-    {"7th dim",       "7dim",   {0, 2, 4, 5, 7, 8, 10, 11}, {0, 4, 7, 10}},
-    {"7th ♭5 dim",    "7♭5dim", {0, 2, 4, 5, 6, 8, 10, 11}, {0, 4, 6, 10}},
+    {"major 6th dim", "6dim",    {0, 2, 4, 5, 7, 8, 9, 11},  {0, 4, 7, 9},   2},
+    {"minor 6th dim", "m6dim",   {0, 2, 3, 5, 7, 8, 9, 11},  {0, 3, 7, 9},   2},
+    {"7th dim",       "7dim",    {0, 2, 4, 5, 7, 8, 10, 11}, {0, 4, 7, 10},  2},
+    {"7th ♭5 dim",    "7♭5dim",  {0, 2, 4, 5, 6, 8, 10, 11}, {0, 4, 6, 10},  2},
+    {"combination of diminished", "dim+dim", {0, 1, 3, 4, 6, 7, 9, 10}, {0, 3, 6, 9}, 1},
 };
 
 constexpr int kDimIntervals[kStackedChordNotes] = {0, 3, 6, 9};
@@ -78,6 +83,14 @@ bool covers(uint16_t mask, uint16_t chord)
   return (mask & chord) == mask;
 }
 
+// The lowest set class of the mask: the lowest pressed pitch class.
+int lowestClass(uint16_t mask)
+{
+  int p = 0;
+  while (!((mask >> p) & 1u)) ++p;
+  return p;
+}
+
 }  // namespace
 
 const int *scaleOffsets(ScaleFamily family)
@@ -111,18 +124,45 @@ bool selectScale(uint16_t pitchClassMask, ScaleSelection *out)
 {
   if (!out || !pitchClassMask) return false;
 
-  // The lowest pressed class is the chord's root: a stacked chord is read from its
-  // bass note, and a partial press is most informative with the root named. A named
-  // chord match therefore outranks the shared diminished chord, which outranks a
-  // match at some other key. Families are tried in preference order within each tier.
-  int minPc = 0;
-  while (!((pitchClassMask >> minPc) & 1u)) ++minPc;
+  // 0. The combination of two diminished chords: the held notes contain a full dim
+  // chord, plus one or more extras. The three distinct dim chords partition the twelve
+  // pitch classes, so every extra belongs to exactly one of them: when all extras
+  // belong to one other dim chord, the combination is selected uniquely; a full dim
+  // chord alone, or extras spanning two other dim chords, select nothing (no
+  // fallback). The key is the unique one of 0..2 whose two chords are the pair.
+  {
+    const uint16_t dim3[3] = {dimChordPitchClasses(0), dimChordPitchClasses(1),
+                              dimChordPitchClasses(2)};
+    int full = -1;
+    for (int i = 0; i < 3; ++i)
+      if ((pitchClassMask & dim3[i]) == dim3[i]) { full = i; break; }
+    if (full >= 0)
+    {
+      const uint16_t extra = static_cast<uint16_t>(pitchClassMask & ~dim3[full]);
+      int other = -1;
+      if (extra)
+        for (int i = 0; i < 3; ++i)
+          if (i != full && (extra & dim3[i]) == extra) { other = i; break; }
+      if (other < 0) return false;
 
+      out->family = ScaleFamily::DimComb;
+      // dim@full and dim@other are adjacent in dim space; the key is the lower of the
+      // pair counting in dim space: key = full when other is the next one up.
+      out->keyPc = (other == (full + 1) % 3) ? full : other;
+      return true;
+    }
+  }
+
+  // 1. A named chord rooted at the lowest pressed note. The lowest pressed class is
+  // the chord's root: a stacked chord is read from its bass note, and a partial press
+  // is most informative with the root named. The combination family has no named
+  // chord; it is only selected by the rule above. Families are tried in preference
+  // order.
+  const int minPc = lowestClass(pitchClassMask);
   const int count = static_cast<int>(ScaleFamily::Count);
-
-  // 1. A named chord rooted at the lowest pressed note.
   for (int f = 0; f < count; ++f)
   {
+    if (f == static_cast<int>(ScaleFamily::DimComb)) continue;
     if (covers(pitchClassMask, namedMaskAt(static_cast<ScaleFamily>(f), minPc)))
     {
       out->family = static_cast<ScaleFamily>(f);
@@ -131,39 +171,16 @@ bool selectScale(uint16_t pitchClassMask, ScaleSelection *out)
     }
   }
 
-  // 2. The dim chord rooted at the lowest pressed note. It belongs to every family,
-  // so the preference order picks the first one and the family key is root - 2.
-  const uint16_t dimAtMin = dimChordPitchClasses(minPc);
-  if (covers(pitchClassMask, dimAtMin))
-  {
-    out->family = ScaleFamily::Major6;
-    out->keyPc = (minPc + 10) % 12;
-    return true;
-  }
-
-  // 3. A named chord at any key.
+  // 2. A named chord at any key.
   for (int f = 0; f < count; ++f)
   {
+    if (f == static_cast<int>(ScaleFamily::DimComb)) continue;
     for (int keyPc = 0; keyPc < 12; ++keyPc)
     {
       if (covers(pitchClassMask, namedMaskAt(static_cast<ScaleFamily>(f), keyPc)))
       {
         out->family = static_cast<ScaleFamily>(f);
         out->keyPc = keyPc;
-        return true;
-      }
-    }
-  }
-
-  // 4. The dim chord at any key.
-  for (int f = 0; f < count; ++f)
-  {
-    for (int dimRoot = 0; dimRoot < 12; ++dimRoot)
-    {
-      if (covers(pitchClassMask, dimChordPitchClasses(dimRoot)))
-      {
-        out->family = static_cast<ScaleFamily>(f);
-        out->keyPc = (dimRoot + 10) % 12;
         return true;
       }
     }
@@ -198,17 +215,17 @@ int degreeShift(BorrowDir dir)
 
 // The root-position stack of degree `degree`, ascending: [root, 3rd, 5th, 7th]. The
 // root is the degree's own scale note; the other three classes come from the chord the
-// degree belongs to -- the family's named chord on even degrees, the diminished chord
-// on odd degrees -- and always sit above the root, within its octave.
+// degree belongs to -- the family's named chord (even degrees, at the key) or the
+// diminished chord (odd degrees, at the key plus the family's odd offset) -- and
+// always sit above the root, within its octave.
 void rootPositionStack(const FamilyDef &def, int keyPc, int degree, int classes[4])
 {
   const int root = (keyPc + def.offsets[degree]) % 12;
-  const uint16_t mask = (degree % 2 == 0) ? rotateMask(maskOfIntervals(def.named,
-                                                                       kStackedChordNotes),
-                                                       keyPc % 12)
-                                          : rotateMask(
-                                                maskOfIntervals(kDimIntervals, kStackedChordNotes),
-                                                (keyPc + 2) % 12);
+  const uint16_t mask = (degree % 2 == 0)
+                            ? rotateMask(maskOfIntervals(def.named, kStackedChordNotes),
+                                         keyPc % 12)
+                            : rotateMask(maskOfIntervals(kDimIntervals, kStackedChordNotes),
+                                        (keyPc + def.oddRootOffset) % 12);
 
   classes[0] = root;
   int idx = 1;
@@ -519,6 +536,12 @@ const char *scaleFamilyShortName(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
   return inRange(f, static_cast<int>(ScaleFamily::Count)) ? kFamilies[f].shortName : "?";
+}
+
+const char *dimCombPairName(int keyPc)
+{
+  static const char *pairs[3] = {"Cdim+C#dim", "C#dim+Ddim", "Cdim+Ddim"};
+  return pairs[((keyPc % 3) + 3) % 3];
 }
 
 const char *voicingTypeName(VoicingType voicing)

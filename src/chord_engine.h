@@ -1,4 +1,4 @@
-// Barry Harris's stacked diminished scales.
+// Barry Harris's stacked diminished scales plus the combination-of-diminished scale.
 //
 // Free of any plugin API types so it can be unit tested on its own.
 #pragma once
@@ -8,16 +8,19 @@
 namespace bhl
 {
 
-// The four chord scales of the Barry Harris method. Each is an eight-note diminished
-// scale; stacked one note at a time (skipping a note between voices) it yields 4-note
-// chords alternating between the family's own chord and the diminished chord, each in
-// its four inversions.
+// The chord scales of the Barry Harris method plus the combination of two diminished
+// chords. Each is an eight-note scale; stacked one note at a time (skipping a note
+// between voices) it yields 4-note chords alternating between the family's own chord
+// and the diminished chord, each in its four inversions. For DimComb both chords are
+// diminished: the even degrees hold the dim chord at the key, the odd degrees the dim
+// chord one semitone above it; keys 0, 1 and 2 give the three distinct combinations.
 enum class ScaleFamily : int
 {
   Major6 = 0,
   Minor6,
   Seven,
   SevenB5,
+  DimComb,
   Count
 };
 
@@ -64,14 +67,16 @@ const int *scaleOffsets(ScaleFamily family);
 uint16_t scalePitchClasses(ScaleFamily family);
 
 // The 4-note chord that belongs to the family, as pitch classes relative to its root
-// (e.g. {0, 4, 7, 9} for major 6th).
+// (e.g. {0, 4, 7, 9} for major 6th). For the combination family the even-degree chord,
+// which is itself a diminished chord.
 uint16_t namedChordPitchClasses(ScaleFamily family);
 
 // The diminished chord shared by all four families, as pitch classes relative to its
 // own root: {0, 3, 6, 9}.
 uint16_t dimChordPitchClasses(int rootPc);
 
-// The scale that a set of pressed notes identifies.
+// The scale that a set of pressed notes identifies. DimComb selections always use key
+// pitch classes 0..2 (the three distinct combinations).
 struct ScaleSelection
 {
   ScaleFamily family = ScaleFamily::Major6;
@@ -80,11 +85,14 @@ struct ScaleSelection
 
 // Identifies the scale from a 12-bit mask of held pitch classes.
 //
-// Matching is tiered: a named chord rooted at the lowest pressed class, then the
-// dim chord rooted there, then a named chord at any key, then the dim chord at any
-// key -- families in preference order (major 6th > minor 6th > 7th > 7th ♭5)
-// within each tier. Returns false when the mask matches no scale; in that case
-// *out is left as it was, so the caller keeps the last valid selection.
+// Matching is tiered. First, a full diminished chord plus one or more extra notes:
+// when the extras all belong to exactly one of the other two diminished chords, the
+// combination of the two (ScaleFamily::DimComb) is selected uniquely; a full dim chord
+// alone, or extras spanning more than one other dim chord, select nothing. Second, a
+// named chord rooted at the lowest pressed class; third, a named chord at any key --
+// families in preference order (major 6th > minor 6th > 7th > 7th ♭5) within each
+// tier. Returns false when the mask matches no scale; in that case *out is left as it
+// was, so the caller keeps the last valid selection.
 bool selectScale(uint16_t pitchClassMask, ScaleSelection *out);
 
 // The stacked chord of the selected scale in the requested voicing, with `topKey`
@@ -94,9 +102,12 @@ bool selectScale(uint16_t pitchClassMask, ScaleSelection *out);
 // dropped rather than wrapped.
 Chord buildStackedChord(const ScaleSelection &sel, int topKey, VoicingType voicing);
 
-// "major 6th dim", for the interface.
+// "major 6th dim", "combination of diminished", for the interface.
 const char *scaleFamilyName(ScaleFamily family);
-// "6dim", "m6dim", "7dim", "7♭5dim", for a button.
+// "Cdim+C#dim", "C#dim+Ddim", "Cdim+Ddim": the two dim chords of a combination
+// selection, named in ascending root order (key mod 3 picks the pair).
+const char *dimCombPairName(int keyPc);
+// "6dim", "m6dim", "7dim", "7♭5dim", "dim+dim", for a button.
 const char *scaleFamilyShortName(ScaleFamily family);
 // "Close", "Drop2", "Drop3", "Drop2&4", for a voicing button.
 const char *voicingTypeName(VoicingType voicing);

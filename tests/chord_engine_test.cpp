@@ -1,5 +1,6 @@
 // Unit tests for the chord engine. No framework -- plain asserts keep the build tiny.
 #include <cstdio>
+#include <cstring>
 #include <initializer_list>
 
 #include "chord_engine.h"
@@ -60,12 +61,17 @@ int main()
              scalePitchClasses(ScaleFamily::Minor6) == mask({0, 2, 3, 5, 7, 8, 9, 11}));
   expectTrue("7th scale", scalePitchClasses(ScaleFamily::Seven) == mask({0, 2, 4, 5, 7, 8, 10, 11}));
   expectTrue("7♭5 scale", scalePitchClasses(ScaleFamily::SevenB5) == mask({0, 2, 4, 5, 6, 8, 10, 11}));
+  expectTrue("combination of diminished scale",
+             scalePitchClasses(ScaleFamily::DimComb) == mask({0, 1, 3, 4, 6, 7, 9, 10}));
   expectTrue("major 6th named chord", namedChordPitchClasses(ScaleFamily::Major6) == mask({0, 4, 7, 9}));
   expectTrue("minor 6th named chord", namedChordPitchClasses(ScaleFamily::Minor6) == mask({0, 3, 7, 9}));
   expectTrue("7th named chord", namedChordPitchClasses(ScaleFamily::Seven) == mask({0, 4, 7, 10}));
   expectTrue("7♭5 named chord", namedChordPitchClasses(ScaleFamily::SevenB5) == mask({0, 4, 6, 10}));
   expectTrue("dim chord", dimChordPitchClasses(2) == mask({2, 5, 8, 11}));
   expectTrue("dim chord wraps", dimChordPitchClasses(11) == mask({11, 2, 5, 8}));
+  expectTrue("dim combo pair name 0", strcmp(dimCombPairName(0), "Cdim+C#dim") == 0);
+  expectTrue("dim combo pair name 1", strcmp(dimCombPairName(1), "C#dim+Ddim") == 0);
+  expectTrue("dim combo pair name 2", strcmp(dimCombPairName(2), "Cdim+Ddim") == 0);
 
   // --- scale selection ---------------------------------------------------------
   // A full named chord identifies its scale unambiguously (see chord-to-scale-uniqueness.md).
@@ -100,11 +106,51 @@ int main()
     expectSelection("CEGbBb selection", sel, ScaleFamily::SevenB5, 0);
   }
 
-  // The dim chord belongs to all four families; the preference order picks the first.
+  // The dim chord alone selects nothing: the old dim fallback is gone, and the
+  // previous selection is kept.
+  {
+    ScaleSelection sel = {ScaleFamily::Seven, 4};
+    expectTrue("DFAbB alone matches nothing", !selectScale(mask({2, 5, 8, 11}), &sel));
+    expectSelection("dim alone keeps the selection", sel, ScaleFamily::Seven, 4);
+  }
+
+  // The combination of two diminished chords: a full dim chord plus extras that all
+  // belong to exactly one other dim chord. Cdim is {0, 3, 6, 9}, C#dim {1, 4, 7, 10},
+  // Ddim {2, 5, 8, 11}.
   {
     ScaleSelection sel;
-    expectTrue("DFAbB -> major 6th", selectScale(mask({2, 5, 8, 11}), &sel));
-    expectSelection("DFAbB selection", sel, ScaleFamily::Major6, 0);
+    expectTrue("Cdim+C# -> combination", selectScale(mask({0, 3, 6, 9, 1}), &sel));
+    expectSelection("Cdim+C# selection", sel, ScaleFamily::DimComb, 0);
+  }
+  {
+    ScaleSelection sel;
+    expectTrue("Cdim+E+G -> combination", selectScale(mask({0, 3, 6, 9, 4, 7}), &sel));
+    expectSelection("Cdim+E+G selection", sel, ScaleFamily::DimComb, 0);
+  }
+  {
+    ScaleSelection sel;
+    expectTrue("Cdim+D -> other combination", selectScale(mask({0, 3, 6, 9, 2}), &sel));
+    expectSelection("Cdim+D selection", sel, ScaleFamily::DimComb, 2);
+  }
+  {
+    ScaleSelection sel;
+    expectTrue("Cdim+D+F -> other combination", selectScale(mask({0, 3, 6, 9, 2, 5}), &sel));
+    expectSelection("Cdim+D+F selection", sel, ScaleFamily::DimComb, 2);
+  }
+  {
+    ScaleSelection sel = {ScaleFamily::Major6, 0};
+    expectTrue("Cdim+D+G is incompatible", !selectScale(mask({0, 3, 6, 9, 2, 7}), &sel));
+    expectSelection("incompatible keeps the selection", sel, ScaleFamily::Major6, 0);
+  }
+  {
+    ScaleSelection sel = {ScaleFamily::Major6, 0};
+    expectTrue("all twelve classes select nothing", !selectScale(mask({0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}), &sel));
+  }
+  {
+    // Cdim+E also covers the A minor 6th chord {A C E F}; the combination wins.
+    ScaleSelection sel;
+    expectTrue("Cdim+E outranks a named chord", selectScale(mask({0, 3, 4, 6, 9}), &sel));
+    expectSelection("Cdim+E outranks selection", sel, ScaleFamily::DimComb, 0);
   }
 
   // Partial presses.
@@ -200,6 +246,14 @@ int main()
   expectTrue("root out of range", buildStackedChord(c6, -1, VoicingType::Close).count == 0);
   expectTrue("root past range", buildStackedChord(c6, 128, VoicingType::Close).count == 0);
 
+  // The combination of two diminished chords: degree 0 is the dim at the key (Cdim,
+  // C Eb F A), degree 1 the dim one semitone up (C#dim, C# E G Bb).
+  const ScaleSelection dc = {ScaleFamily::DimComb, 0};
+  expectChord("A4 on top of the combination", buildStackedChord(dc, 69, VoicingType::Close),
+              (const int[]){60, 63, 66, 69}, 4);
+  expectChord("Bb4 on top of the combination", buildStackedChord(dc, 70, VoicingType::Close),
+              (const int[]){61, 64, 67, 70}, 4);
+
   // --- borrowing ---------------------------------------------------------------
   // B4 on top of C6 with no borrowing is the dim chord, D4 F4 Ab4 B4.
   expectChord("no borrow: B4 on top of C6", buildBorrowedChord(c6, 71, VoicingType::Close, InversionType::Root, kNoBorrow),
@@ -284,6 +338,18 @@ int main()
     expectChord("4th borrowed prev: A4 on top of C6",
                 buildBorrowedChord(c6, 69, VoicingType::Close, InversionType::Root, fourthPrev),
                 (const int[]){59, 64, 67, 69}, 4);
+  }
+
+  // Borrowing works the same way on the combination: degree 0 (C Eb F A) with the top
+  // borrowed from degree 1 becomes C Eb F Bb, so Bb4 triggers C4 Eb4 F4 Bb4.
+  {
+    const BorrowSettings topNextDc = {BorrowDir::None, BorrowDir::None, BorrowDir::Next};
+    int degree = -1;
+    expectChord("combo: top borrowed next: Bb4",
+                buildBorrowedChord(dc, 70, VoicingType::Close, InversionType::Root, topNextDc,
+                                   &degree),
+                (const int[]){60, 63, 66, 70}, 4);
+    expectTrue("combo: top borrowed next: degree 0", degree == 0);
   }
 
   // A borrowed voice can coincide with the top: borrowing top prev, 2nd next and 3rd
@@ -452,6 +518,14 @@ int main()
   // The contrary note walks down the scale by the number of scale steps between the
   // session key and the pressed key, starting from the session chord's bottom note,
   // so it is always an in-scale note.
+
+  // The combination, key 0: C C# Eb E F G A Bb. A4's chord is C4 Eb4 F4 A4, bottom
+  // C4; Bb4 is one scale step up, so the contrary note is Bb3.
+  {
+    expectTrue("contrary combo: Bb4 over A4 session", contraryNote(dc, 69, 60, 70) == 58);
+    // A4 -> E5 is five scale steps (A Bb C C# Eb E): five down from C4 is E3.
+    expectTrue("contrary combo: E5 over A4 session", contraryNote(dc, 69, 60, 76) == 52);
+  }
 
   // C major 6th dim, close voicing, no borrow: A4's chord is C4 E4 G4 A4, bottom C4.
   // The scale is C D E F G Ab A B: A4 -> B4 is one scale step (A, B), and one step

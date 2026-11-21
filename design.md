@@ -2,11 +2,13 @@ Based on Barry Harris's diminished scale, the plugin triggers a chord
 
 ## what's Barry's stacked diminished scale
 
-- There are 4 diminished scale family
+- There are 4 diminished scale family plus the combination of two diminished chords
   * Major 6th diminished scale
   * Minor 6th diminished scale
   * 7th diminished scale
   * 7th b5 diminished scale
+  * Combination of diminished (two adjacent dim7 chords; the even degrees hold the
+    dim chord at the key, the odd degrees the dim chord one semitone above)
 - All of them have 8 notes, and when we play stacked 3 notes by skipping one note from any scale note, all of them follow the same pattern:
   * alternate 2 chords, with inversions
   * Major 6th diminished scale:
@@ -34,13 +36,27 @@ Based on Barry Harris's diminished scale, the plugin triggers a chord
     * Notes: C D E F Gb Ab Bb B
     * Stacked (harmonized) scale:
       - C E Gb Bb (C7b5)
-      - D F A B (D diminished)
+      - D F Ab B (D diminished)
       - E Gb Bb C (C7b5 with E root)
+      ...
+  * Combination of diminished (key C):
+    * Notes: C C# Eb E F G A Bb
+    * Stacked (harmonized) scale:
+      - C Eb F A (C diminished)
+      - C# E G Bb (C# diminished)
+      - Eb F A C (C diminished with Eb root)
       ...
 
 ## control zone
 
 - Depending on the pressed notes, it will select the key and the scale type
+  * If a full diminished chord plus one or more extra notes is pressed:
+    - the extras must all belong to exactly one of the other two diminished chords;
+      then the combination of the two (one of the three possible combinations) is
+      selected uniquely
+    - if no extra note is pressed, or the extras span more than one other dim chord,
+      nothing is selected and the last valid selection is kept -- the old behavior of
+      falling back to a family when a dim chord is pressed is gone
   * If C E G A is pressed,
     - it means the scale is C major 6th diminished scale
       * scale selection uniqueness is guaranteed. See chord-to-scale-uniqueness.md for more details.

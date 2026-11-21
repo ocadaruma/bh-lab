@@ -791,8 +791,10 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
 
   NSString *headline =
       anyHeld
-          ? [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
-                               [NSString stringWithUTF8String:scaleFamilyName(sel.family)]]
+          ? (sel.family == ScaleFamily::DimComb
+                 ? [[NSString stringWithUTF8String:dimCombPairName(sel.keyPc)] stringByAppendingString:@" combination"]
+                 : [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
+                                [NSString stringWithUTF8String:scaleFamilyName(sel.family)]])
           : @"";
   drawText(headline, NSMakeRect(kPad, 14, 420, 26), 20, holding ? gray(0.96) : gray(0.62),
            NSTextAlignmentLeft, NSFontWeightSemibold);

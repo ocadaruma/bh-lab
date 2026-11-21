@@ -8,6 +8,7 @@ See `design.md` and `chord-to-scale-uniqueness.md` for the theory and decision r
 ## How it plays
 
 - **Control octave** — held notes here select the scale family and key.
+  - A full diminished chord plus extras in exactly one other dim chord selects the combination of the two, shown as e.g. `Cdim+C#dim combination`; a full dim chord alone selects nothing (no fallback).
   - Ambiguous notes prefer `6dim > m6dim > 7dim > 7♭5dim`.
   - Nothing held → pass-through (keys sound untouched).
 - **Trigger zone** — keys at and above the trigger zone start the scale's stacked chord with the pressed note on top.
