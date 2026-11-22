@@ -47,6 +47,12 @@ Useful tools for testing without Logic:
 - `./build/dev-host` — run the plugin core + UI in a window, driven by the computer keyboard
 - `./build/au-midi-probe` — drive the installed `.component` like a host
 
+## iPad (AUv3)
+
+The iOS/iPadOS port lives in `ios/` — an AUv3 app extension (the only
+distributable third-party plugin form on iPad) reusing the same format-agnostic
+C++ core. See `ios/README.md`.
+
 ## Credits
 
 Plugin structure, UI, and tools based on [zzfutang/r-chord](https://github.com/zzfutang/r-chord).

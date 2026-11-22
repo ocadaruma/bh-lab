@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>bh-lab</string>
+	<key>CFBundleExecutable</key>
+	<string>bh-lab</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.mayreh.bhlab.host.appex</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>bh-lab</string>
+	<key>CFBundlePackageType</key>
+	<string>XPC!</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+
+	<!-- App Extension -->
+	<key>NSPrincipalClass</key>
+	<string>BhLabAUv3</string>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.AudioUnit-UI</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>BhLabAUv3</string>
+	</dict>
+
+	<!-- Audio Unit identity: same codes as the macOS .component (aumi /
+	     Mayh / BhLb) so both platforms can be recognised in a project. -->
+	<key>AudioComponents</key>
+	<array>
+		<dict>
+			<key>name</key>
+			<string>mayreh bh-lab</string>
+			<key>manufacturer</key>
+			<string>Mayh</string>
+			<key>type</key>
+			<string>aumi</string>
+			<key>subtype</key>
+			<string>BhLb</string>
+			<key>version</key>
+			<integer>65536</integer>
+			<key>bundle</key>
+			<string>com.mayreh.bhlab.host.appex</string>
+		</dict>
+	</array>
+</dict>
+</plist>

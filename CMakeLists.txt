@@ -36,6 +36,7 @@ add_subdirectory(deps/clap-wrapper EXCLUDE_FROM_ALL)
 # its own entry-point translation unit.
 add_library(bh-lab-impl STATIC
         src/chord_engine.cpp
+        src/bhl_core.cpp
         src/bhl_plugin.cpp)
 target_include_directories(bh-lab-impl PUBLIC src)
 target_link_libraries(bh-lab-impl PUBLIC clap clap-wrapper-extensions)
