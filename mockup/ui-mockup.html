@@ -1,0 +1,600 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bh-lab — GUI mockup</title>
+<!--
+  Faithful HTML/CSS recreation of the plugin view in src/bhl_gui.mm (the comment there
+  points at this file). Layout, palette and geometry are copied 1:1 from the Cocoa view;
+  the controls are clickable so the mockup can be iterated as a starting point.
+-->
+<style>
+  :root {
+    --bg: #17181b;
+    --panel: #232428;
+    --panel-fill: #1d1e22;
+    --line: #2b2c30;
+    --track: #141518;
+    --text-dim: #9a9ba1;
+    --text-faint: #6d6e74;
+    --text-lit: #ececee;
+    --accent: #e6a23c;
+    --accent-dark: #b87f27;
+    --green-lit: #8dd2ae;
+    --green-fill: #74b170;
+    --green-dark: #3d825a;
+    --active-control: #30a861;
+    --active-trigger: #f09424;
+    --active-normal: #458ff0;
+    --zone-control-white: #cce8d3;
+    --zone-control-black: #386140;
+    --zone-trigger-white: #fae9c4;
+    --zone-trigger-black: #876a29;
+    --key-white: #e6e6e6;
+    --key-black: #2b2b2b;
+    --key-border: #737373;
+    --key-black-border: #0d0d0d;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0f1012;
+    color: var(--text-dim);
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    min-height: 100vh;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 28px 16px 40px;
+  }
+  .mockup-bar { display: flex; gap: 10px; align-items: center; margin-bottom: 14px; font-size: 11px; }
+  .mockup-bar .tag { color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.08em; }
+  .mockup-bar button {
+    background: #1d1e22; border: 1px solid var(--line); border-radius: 7px;
+    color: var(--text-dim); font: inherit; font-size: 11px;
+    padding: 6px 12px; cursor: pointer;
+  }
+  .mockup-bar button:hover { color: var(--text-lit); border-color: #3a3b40; }
+
+  .view {
+    position: relative; width: 920px; height: 420px; flex: none;
+    background: var(--bg); border-radius: 12px; border: 1px solid #26272b;
+    overflow: hidden;
+  }
+
+  /* ---- header ---- */
+  .headline {
+    position: absolute; left: 20px; top: 14px; width: 420px;
+    font-size: 20px; font-weight: 700; color: #f0f0f0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .headline.quiet { color: #9e9e9e; }
+  .subline {
+    position: absolute; left: 20px; top: 42px; width: 560px;
+    font-size: 12px; color: #9e9e9e;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .status {
+    position: absolute; right: 20px; top: 18px; width: 200px;
+    font-size: 11px; text-align: right; color: #6d6e74;
+  }
+  .status.playing { color: var(--green-lit); }
+
+  /* ---- panels ---- */
+  .panel {
+    position: absolute; top: 72px; width: 284px; height: 196px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .panel-0 { left: 20px; }
+  .panel-1 { left: 318px; }
+  .panel-2 { left: 616px; }
+  .panel-title {
+    position: absolute; left: 14px; top: 12px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: var(--text-faint);
+  }
+
+  /* ---- borrowing matrix ---- */
+  .borrow-col-head {
+    position: absolute; top: 34px; height: 12px;
+    font-size: 8.5px; font-weight: 700; letter-spacing: 0.06em;
+    color: var(--text-faint); text-align: center;
+  }
+  .borrow-row-label {
+    position: absolute; left: 14px; width: 40px; height: 28px; line-height: 28px;
+    font-size: 11px; color: var(--text-dim); text-align: right;
+  }
+  .borrow-btn {
+    position: absolute; height: 28px; width: 65px;
+    background: var(--panel-fill); border: 1px solid var(--line); border-radius: 7px;
+    color: var(--text-dim); font: inherit; font-size: 12px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .borrow-btn.selected {
+    background: var(--accent); border-color: var(--accent-dark);
+    color: #1a1208; font-weight: 700;
+  }
+  .borrow-btn.selected.green { background: var(--green-fill); border-color: var(--green-dark); }
+  .borrow-btn:hover:not(.selected) { color: var(--text-lit); border-color: #3a3b40; }
+
+  /* ---- voicing panel ---- */
+  .section-label {
+    position: absolute; left: 14px; height: 14px;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: var(--text-faint);
+  }
+  .seg-btn {
+    position: absolute; top: 0; height: 28px; width: 61px;
+    background: var(--panel-fill); border: 1px solid var(--line); border-radius: 7px;
+    color: var(--text-dim); font: inherit; font-size: 12px;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .seg-btn.small { font-size: 10.5px; }
+  .seg-btn.selected {
+    background: var(--accent); border-color: var(--accent-dark);
+    color: #1a1208; font-weight: 700;
+  }
+  .seg-btn:hover:not(.selected) { color: var(--text-lit); border-color: #3a3b40; }
+  .switch-row { position: absolute; left: 14px; width: 256px; height: 28px; }
+  #inversion-row { top: 48px; }
+  #voicing-row { top: 98px; }
+
+  .divider { position: absolute; height: 1px; left: 14px; background: var(--line); }
+
+  .toggle-wrap { position: absolute; left: 14px; top: 144px; height: 22px; }
+  .toggle {
+    width: 40px; height: 22px; border-radius: 11px; flex: none;
+    background: #3a3b40; border: 1px solid #464750;
+    cursor: pointer; position: relative;
+  }
+  .toggle .knob {
+    position: absolute; top: 2px; left: 2px;
+    width: 18px; height: 18px; border-radius: 50%; background: #d9d9d9;
+  }
+  .toggle.on { background: var(--green-fill); border-color: var(--green-dark); }
+  .toggle.on .knob { left: 18px; background: #fff; }
+  .toggle-label { position: absolute; left: 50px; top: 2px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; }
+
+  /* ---- velocity panel ---- */
+  .vel-row {
+    position: absolute; left: 14px; right: 14px; height: 24px;
+    display: flex; align-items: center; cursor: pointer; touch-action: none;
+  }
+  .vel-label {
+    width: 56px; flex: none; text-align: right;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--text-faint);
+  }
+  .vel-track {
+    position: relative; flex: 1; height: 8px; margin: 0 8px;
+    background: var(--track); border: 1px solid var(--line); border-radius: 4px;
+  }
+  .vel-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); border-radius: 3px; }
+  .vel-knob {
+    position: absolute; top: -8px; width: 12px; height: 24px;
+    background: #eee; border: 1px solid #8f8f8f; border-radius: 3px;
+  }
+  .vel-knob::after {
+    content: ""; position: absolute; left: 50%; top: 6px; bottom: 6px;
+    width: 1px; background: #888; transform: translateX(-0.5px);
+  }
+  .vel-value { width: 40px; flex: none; text-align: right; font-size: 10.5px; font-weight: 700; color: var(--text-lit); }
+
+  /* ---- zone steppers ---- */
+  .stepper {
+    position: absolute; top: 282px; height: 36px; width: 170px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    display: flex; align-items: center;
+  }
+  .stepper.control { left: 20px; }
+  .stepper.trigger { left: 204px; }
+  .stepper-label { width: 74px; flex: none; padding-left: 12px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; }
+  .stepper.control .stepper-label { color: var(--green-lit); }
+  .stepper.trigger .stepper-label { color: var(--accent); }
+  .stepper-sep { width: 1px; height: 20px; background: var(--line); flex: none; }
+  .stepper-btn {
+    width: 24px; height: 36px; flex: none;
+    background: none; border: none; color: var(--text-dim);
+    font: inherit; font-size: 13px; font-weight: 700;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .stepper-btn:hover { color: var(--text-lit); }
+  .stepper-value { width: 48px; flex: none; text-align: center; font-size: 12.5px; font-weight: 700; color: var(--text-lit); }
+
+  /* ---- keyboard ---- */
+  .keyboard {
+    position: absolute; left: 20px; top: 332px;
+    width: 880px; height: 72px;
+    border: 1px solid #3a3b40; border-radius: 4px; overflow: hidden;
+    background: #101010;
+  }
+  .key { position: absolute; top: 0; }
+  .key.white { height: 100%; background: var(--key-white); border-right: 1px solid var(--key-border); }
+  .key.black { height: 62%; background: var(--key-black); border: 1px solid var(--key-black-border); border-top: none; z-index: 2; }
+  .zone-bar { position: absolute; top: 0; height: 6px; z-index: 3; }
+
+  .hint {
+    margin-top: 14px; font-size: 10.5px; color: #54555b; letter-spacing: 0.04em;
+    text-align: center; max-width: 920px; line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+  <div class="mockup-bar">
+    <span class="tag">bh-lab · GUI mockup · mirrors src/bhl_gui.mm</span>
+    <button id="toggle-state">State: playing</button>
+  </div>
+
+  <div class="view" id="view">
+    <div class="headline" id="headline">A minor 6th dim</div>
+    <div class="subline" id="subline"></div>
+    <div class="status playing" id="status">playing</div>
+
+    <section class="panel panel-0" id="panel-borrowing">
+      <div class="panel-title">BORROWING</div>
+    </section>
+
+    <section class="panel panel-1">
+      <div class="section-label" style="top:32px">INVERSION</div>
+      <div class="switch-row" id="inversion-row" style="top:48px"></div>
+      <div class="section-label" style="top:84px">VOICING</div>
+      <div class="switch-row" id="voicing-row" style="top:98px"></div>
+      <div class="divider" style="top:134px;width:256px"></div>
+      <div class="toggle-wrap">
+        <div class="toggle" id="contrary-toggle" role="switch" aria-checked="false" tabindex="0">
+          <div class="knob"></div>
+        </div>
+        <div class="toggle-label">Contrary motion</div>
+      </div>
+    </section>
+
+    <section class="panel panel-2" id="panel-velocity">
+      <div class="panel-title">NOTE VELOCITY</div>
+      <div class="divider" style="top:152px;width:256px"></div>
+    </section>
+
+    <div class="stepper control" id="control-stepper">
+      <div class="stepper-label">CONTROL @</div>
+      <div class="stepper-sep"></div>
+      <button class="stepper-btn" data-step="-1" aria-label="control root down">‹</button>
+      <div class="stepper-value" id="control-value">A2</div>
+      <div class="stepper-sep"></div>
+      <button class="stepper-btn" data-step="1" aria-label="control root up">›</button>
+    </div>
+    <div class="stepper trigger" id="trigger-stepper">
+      <div class="stepper-label">TRIGGER @</div>
+      <div class="stepper-sep"></div>
+      <button class="stepper-btn" data-step="-1" aria-label="trigger start down">‹</button>
+      <div class="stepper-value" id="trigger-value">C3</div>
+      <div class="stepper-sep"></div>
+      <button class="stepper-btn" data-step="1" aria-label="trigger start up">›</button>
+    </div>
+
+    <div class="keyboard" id="keyboard"></div>
+  </div>
+
+  <p class="hint">Click buttons to switch state · drag the velocity faders · use the stepper arrows to move the zones.<br>
+  Static recreation of the existing plugin UI (see <code>src/bhl_gui.mm</code>), rebuilt in HTML/CSS for ideation — not wired to the plugin.</p>
+
+<script>
+// ---- State -------------------------------------------------------------
+const NOTE_NAMES = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+const WHITE_PCS = new Set([0,2,4,5,7,9,11]);
+const LOW = 21, HIGH = 108;               // A0..G8, 88 keys
+const KEYBOARD_W = 880;
+const MIDI_C4 = 60;
+
+const VOICING_NAMES = ["Close","Drop 2","Drop 3","Drop 2&4"];
+const INVERSION_NAMES = ["Root","1st","2nd","3rd"];
+const BORROW_ROW_LABELS = ["Top","2nd","3rd","4th"];
+const BORROW_SLOT_DIRS = [1,0,2];         // display slots: Prev | None | Next
+const VEL_ROWS = [
+  {note: 3, label: "TOP",     top: 36},
+  {note: 2, label: "2ND",     top: 65},
+  {note: 1, label: "3RD",     top: 94},
+  {note: 0, label: "4TH",     top: 123},
+  {note: 4, label: "CONTRARY", top: 158},
+];
+
+const state = {
+  playing: true,
+  voicing: 0,
+  inversion: 0,
+  borrows: [0,0,0,0],       // row order: Top, 2nd, 3rd, 4th
+  contrary: false,
+  vel: [1,1,1,1,1],         // note indices: 0 bottom, 1 second, 2 third, 3 top, 4 contrary
+  controlRoot: 57,
+  triggerStart: 60,
+  // The previewed state (gui-preview "playing"): A minor 6th, C4 on top.
+  headline: "A minor 6th dim",
+  sublineTop: "C4 (MIDI 72)",
+  chordKeys: [64, 66, 69, 72],   // E3 F#3 A3 C4
+  heldControl: [57, 60, 64, 66], // A2 C3 E3 F#3
+  scalePcs: [9, 11, 0, 2, 4, 5, 6, 8],  // A minor 6th
+};
+
+function noteName(key) { return NOTE_NAMES[((key % 12) + 12) % 12] + (Math.floor(key / 12) - 2); }
+function isWhite(key) { return WHITE_PCS.has(((key % 12) + 12) % 12); }
+function whitesBefore(low, key) {
+  let n = 0;
+  for (let i = low; i < key; ++i) if (isWhite(i)) ++n;
+  return n;
+}
+function whiteCount(low, high) {
+  let n = 0;
+  for (let i = low; i <= high; ++i) if (isWhite(i)) ++n;
+  return n;
+}
+
+// ---- Keyboard ----------------------------------------------------------
+const keyboard = document.getElementById("keyboard");
+
+function zoneOf(key) {
+  if (key >= state.controlRoot && key <= state.controlRoot + 11) return "control";
+  if (key >= state.triggerStart) return "trigger";
+  return "normal";
+}
+
+function baseFill(zone, white) {
+  if (zone === "control") return white ? "#cce8d3" : "#386140";
+  if (zone === "trigger") return white ? "#fae9c4" : "#876a29";
+  return white ? "#e6e6e6" : "#2b2b2b";
+}
+
+function fillFor(key) {
+  const zone = zoneOf(key);
+  const white = isWhite(key);
+  if (state.playing) {
+    if (state.chordKeys.includes(key)) return "#f09424";
+    if (zone === "control" &&
+        (state.heldControl.includes(key) || state.scalePcs.includes(((key % 12) + 12) % 12)))
+      return "#30a861";
+  }
+  return baseFill(zone, white);
+}
+
+function zoneSpan(low, high, lo, hi) {
+  const whites = whiteCount(low, high);
+  const ww = KEYBOARD_W / whites;
+  const xStart = Math.min(whites, whitesBefore(low, Math.max(lo, low))) * ww;
+  const xEnd = Math.min(whites, whitesBefore(low, Math.min(hi, high) + 1)) * ww;
+  return [xStart, xEnd - xStart];
+}
+
+function renderKeyboard() {
+  keyboard.innerHTML = "";
+  const whites = whiteCount(LOW, HIGH);
+  const ww = KEYBOARD_W / whites;
+
+  // Zone bars along the top, the trigger bar split around the control octave.
+  const cLo = Math.max(state.controlRoot, LOW);
+  const cHi = Math.min(state.controlRoot + 11, HIGH);
+  if (cLo <= cHi) {
+    const [x, w] = zoneSpan(LOW, HIGH, cLo, cHi);
+    const bar = document.createElement("div");
+    bar.className = "zone-bar";
+    bar.style.cssText = `left:${x}px;width:${w}px;background:#30a861`;
+    keyboard.appendChild(bar);
+  }
+  if (state.triggerStart >= LOW && state.triggerStart <= HIGH) {
+    const bar = document.createElement("div");
+    bar.className = "zone-bar";
+    bar.style.background = "#f09424";
+    const [x1, w1] = zoneSpan(LOW, HIGH, Math.max(state.triggerStart, LOW), cLo - 1);
+    if (w1 > 0) bar.style.cssText = `left:${x1}px;width:${w1}px;background:#f09424`;
+    keyboard.appendChild(bar);
+    const [x2, w2] = zoneSpan(LOW, HIGH, Math.max(state.triggerStart, cHi + 1), HIGH);
+    if (w2 > 0) {
+      const bar2 = document.createElement("div");
+      bar2.className = "zone-bar";
+      bar2.style.cssText = `left:${x2}px;width:${w2}px;background:#f09424`;
+      keyboard.appendChild(bar2);
+    }
+  }
+
+  // White keys, then black keys over them.
+  for (let key = LOW; key <= HIGH; ++key) {
+    if (!isWhite(key)) continue;
+    const k = document.createElement("div");
+    k.className = "key white";
+    k.style.left = (whitesBefore(LOW, key) * ww) + "px";
+    k.style.width = ww + "px";
+    k.style.background = fillFor(key);
+    keyboard.appendChild(k);
+  }
+  const bw = ww * 0.62, bh = 72 * 0.62;
+  for (let key = LOW; key <= HIGH; ++key) {
+    if (isWhite(key)) continue;
+    const k = document.createElement("div");
+    k.className = "key black";
+    k.style.left = (whitesBefore(LOW, key) * ww - bw / 2) + "px";
+    k.style.width = bw + "px";
+    k.style.height = bh + "px";
+    k.style.background = fillFor(key);
+    keyboard.appendChild(k);
+  }
+}
+
+// ---- Borrowing matrix --------------------------------------------------
+function renderBorrow() {
+  const panel = document.getElementById("panel-borrowing");
+  panel.querySelectorAll(".borrow-col-head, .borrow-row-label, .borrow-btn").forEach(e => e.remove());
+  const headLabels = ["◀ PREV", "NONE", "NEXT ▶"];
+  for (let slot = 0; slot < 3; ++slot) {
+    const head = document.createElement("div");
+    head.className = "borrow-col-head";
+    head.style.left = (58 + slot * 73.33) + "px";
+    head.style.width = "65px";
+    head.textContent = headLabels[slot];
+    panel.appendChild(head);
+  }
+  for (let row = 0; row < 4; ++row) {
+    const label = document.createElement("div");
+    label.className = "borrow-row-label";
+    label.style.top = (52 + row * 32) + "px";
+    label.textContent = BORROW_ROW_LABELS[row];
+    panel.appendChild(label);
+    for (let slot = 0; slot < 3; ++slot) {
+      const dir = BORROW_SLOT_DIRS[slot];
+      const btn = document.createElement("button");
+      btn.className = "borrow-btn";
+      btn.style.top = (52 + row * 32) + "px";
+      btn.style.left = (58 + slot * 73.33) + "px";
+      btn.style.width = "65px";
+      const selected = state.borrows[row] === dir;
+      if (selected) btn.classList.add("selected");
+      if (selected && dir !== 0) btn.classList.add("green");
+      btn.textContent = dir === 0 ? "—" : dir === 1 ? "Prev" : "Next";
+      btn.addEventListener("click", () => {
+        state.borrows[row] = dir;
+        renderBorrow();
+      });
+      panel.appendChild(btn);
+    }
+  }
+}
+
+// ---- Voicing / inversion rows ------------------------------------------
+function renderSwitch(rowId, names, current, small, onPick) {
+  const row = document.getElementById(rowId);
+  row.innerHTML = "";
+  for (let i = 0; i < names.length; ++i) {
+    const btn = document.createElement("button");
+    btn.className = "seg-btn" + (small ? " small" : "");
+    btn.style.left = (i * 65) + "px";
+    btn.textContent = names[i];
+    if (i === current) btn.classList.add("selected");
+    btn.addEventListener("click", () => onPick(i));
+    row.appendChild(btn);
+  }
+}
+
+function renderVoicing() {
+  renderSwitch("inversion-row", INVERSION_NAMES, state.inversion, false, i => {
+    state.inversion = i;
+    renderVoicing();
+  });
+  renderSwitch("voicing-row", VOICING_NAMES, state.voicing, true, i => {
+    state.voicing = i;
+    renderVoicing();
+    updateSubline();
+  });
+}
+
+// ---- Contrary toggle ---------------------------------------------------
+const toggle = document.getElementById("contrary-toggle");
+function renderToggle() {
+  toggle.classList.toggle("on", state.contrary);
+  toggle.setAttribute("aria-checked", String(state.contrary));
+}
+function flipContrary() { state.contrary = !state.contrary; renderToggle(); }
+toggle.addEventListener("click", flipContrary);
+toggle.addEventListener("keydown", e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flipContrary(); }
+});
+
+// ---- Velocity faders ---------------------------------------------------
+function renderFaders() {
+  const panel = document.getElementById("panel-velocity");
+  panel.querySelectorAll(".vel-row").forEach(e => e.remove());
+  for (const {note, label, top} of VEL_ROWS) {
+    const row = document.createElement("div");
+    row.className = "vel-row";
+    row.style.top = top + "px";
+    row.innerHTML = `
+      <div class="vel-label">${label}</div>
+      <div class="vel-track">
+        <div class="vel-fill"></div>
+        <div class="vel-knob"></div>
+      </div>
+      <div class="vel-value">100%</div>`;
+    const track = row.querySelector(".vel-track");
+    const set = (clientX) => {
+      const r = track.getBoundingClientRect();
+      const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+      state.vel[note] = Math.round(frac * 2.0 / 0.05) * 0.05;
+      updateFaders();
+    };
+    row.addEventListener("pointerdown", e => {
+      row.setPointerCapture(e.pointerId);
+      set(e.clientX);
+    });
+    row.addEventListener("pointermove", e => {
+      if (e.buttons & 1) set(e.clientX);
+    });
+    row.addEventListener("dblclick", () => { state.vel[note] = 1.0; updateFaders(); });
+    panel.appendChild(row);
+  }
+  updateFaders();
+}
+
+function updateFaders() {
+  const rows = document.querySelectorAll("#panel-velocity .vel-row");
+  VEL_ROWS.forEach(({note}, i) => {
+    const row = rows[i];
+    const frac = state.vel[note] / 2.0;
+    row.querySelector(".vel-fill").style.width = (frac * 100) + "%";
+    row.querySelector(".vel-knob").style.left = `calc(${frac * 100}% - 6px)`;
+    row.querySelector(".vel-value").textContent = Math.round(state.vel[note] * 100) + "%";
+  });
+}
+
+// ---- Zone steppers -----------------------------------------------------
+const controlStepper = document.getElementById("control-stepper");
+const triggerStepper = document.getElementById("trigger-stepper");
+const controlValue = document.getElementById("control-value");
+const triggerValue = document.getElementById("trigger-value");
+
+function renderSteppers() {
+  controlValue.textContent = noteName(state.controlRoot);
+  triggerValue.textContent = noteName(state.triggerStart);
+}
+
+function stepControl(dir) {
+  state.controlRoot = (state.controlRoot + dir + 116) % 116;
+  renderSteppers(); renderKeyboard();
+}
+function stepTrigger(dir) {
+  state.triggerStart = (state.triggerStart + dir + 128) % 128;
+  renderSteppers(); renderKeyboard();
+}
+controlStepper.querySelectorAll(".stepper-btn").forEach(b =>
+  b.addEventListener("click", () => stepControl(parseInt(b.dataset.step, 10))));
+triggerStepper.querySelectorAll(".stepper-btn").forEach(b =>
+  b.addEventListener("click", () => stepTrigger(parseInt(b.dataset.step, 10))));
+
+// ---- Header ------------------------------------------------------------
+const headline = document.getElementById("headline");
+const subline = document.getElementById("subline");
+const status = document.getElementById("status");
+const toggleState = document.getElementById("toggle-state");
+
+function updateSubline() {
+  subline.textContent = state.playing
+    ? `Voicing: ${VOICING_NAMES[state.voicing]}  ·  Top: ${state.sublineTop}`
+    : "";
+}
+
+function renderHeader() {
+  headline.textContent = state.playing ? state.headline : "";
+  headline.classList.toggle("quiet", !state.playing);
+  updateSubline();
+  status.textContent = state.playing ? "playing" : "ready";
+  status.classList.toggle("playing", state.playing);
+  toggleState.textContent = state.playing ? "State: playing" : "State: ready";
+}
+
+toggleState.addEventListener("click", () => {
+  state.playing = !state.playing;
+  renderHeader(); renderKeyboard();
+});
+
+// ---- Init --------------------------------------------------------------
+function init() {
+  renderBorrow();
+  renderVoicing();
+  renderToggle();
+  renderFaders();
+  renderSteppers();
+  renderHeader();
+  renderKeyboard();
+}
+init();
+</script>
+</body>
+</html>
