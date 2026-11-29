@@ -242,6 +242,13 @@ struct Bhl
   std::atomic<double> params[kNumParams];
 
   std::atomic<int> selection = {0};  // C major 6th diminished until identified otherwise.
+  // Custom-scale state. customMode == 1 fixes the scale to a recorded 8-note scale
+  // (the latched scale is the custom one, not the held-note-derived one); a zero
+  // customMask means nothing is recorded yet. The name travels in the GuiState mirror.
+  std::atomic<int> customMode = {0};
+  std::atomic<uint16_t> customMask = {0};
+  std::atomic<int> recording = {0};
+  std::atomic<uint16_t> recordMask = {0};
   std::atomic<int> borrowTop = {0};
   std::atomic<int> borrowSecond = {0};
   std::atomic<int> borrowThird = {0};
@@ -308,6 +315,10 @@ struct Bhl
   // Mirrors the parameters the view draws. Cheap enough to call per event.
   void publishToGui()
   {
+    gui.customMode.store(customMode.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    gui.recording.store(recording.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    gui.recordMask.store(recordMask.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    gui.customMask.store(customMask.load(std::memory_order_relaxed), std::memory_order_relaxed);
     gui.voicing.store(paramInt(kParamVoicing), std::memory_order_relaxed);
     gui.inversion.store(paramInt(kParamInversion), std::memory_order_relaxed);
     gui.controlRoot.store(paramInt(kParamControlRoot), std::memory_order_relaxed);
@@ -360,6 +371,87 @@ struct Bhl
     contraryBottom = -1;
   }
 };
+
+// Distinct pitch classes in a mask.
+int popcountMask(uint16_t mask)
+{
+  int n = 0;
+  while (mask)
+  {
+    n += mask & 1;
+    mask >>= 1;
+  }
+  return n;
+}
+
+// The scale in force. In custom mode the recorded scale drives the pipeline; in auto
+// mode the held-note-derived latch. For the custom scale the engine derives the root
+// from the mask itself.
+ScaleSelection activeSelection(const Bhl *rc)
+{
+  if (rc->customMode.load(std::memory_order_relaxed) != 0)
+    return {ScaleFamily::Custom, 0, rc->customMask.load(std::memory_order_relaxed)};
+  return decodeSelection(rc->selection.load(std::memory_order_relaxed));
+}
+
+// A custom scale is in force only when one is recorded: nothing held, a zero mask
+// (nothing recorded) or auto mode all pass through.
+bool customScaleActive(const Bhl *rc)
+{
+  return rc->customMode.load(std::memory_order_relaxed) != 0 &&
+         rc->customMask.load(std::memory_order_relaxed) != 0;
+}
+
+// The scale is in force: something is held in the control zone and (in custom mode)
+// a scale has been recorded.
+bool scaleInForce(Bhl *rc)
+{
+  if (rc->controlHeldKeys == 0) return false;
+  if (rc->customMode.load(std::memory_order_relaxed) != 0 &&
+      rc->customMask.load(std::memory_order_relaxed) == 0)
+    return false;
+  return true;
+}
+
+// Arms recording. The scale in force is discarded as soon as a new record starts
+// (the name stays); recording proceeds on the next distinct pitch-class presses in
+// the control zone. Not a no-op in auto mode.
+void startRecording(Bhl *rc)
+{
+  if (rc->customMode.load(std::memory_order_relaxed) == 0) return;
+  rc->customMask.store(0, std::memory_order_relaxed);
+  rc->recording.store(1, std::memory_order_relaxed);
+  rc->recordMask.store(0, std::memory_order_relaxed);
+  bhlLog("custom: recording armed");
+}
+
+void cancelRecording(Bhl *rc)
+{
+  rc->recording.store(0, std::memory_order_relaxed);
+  rc->recordMask.store(0, std::memory_order_relaxed);
+}
+
+// Arms complete: the 8 distinct classes collected since the record started become the
+// latched custom scale.
+void finishRecording(Bhl *rc)
+{
+  const uint16_t mask = rc->recordMask.load(std::memory_order_relaxed);
+  rc->recording.store(0, std::memory_order_relaxed);
+  rc->recordMask.store(0, std::memory_order_relaxed);
+  if (mask == 0) return;
+  rc->customMask.store(mask, std::memory_order_relaxed);
+  bhlLog("custom: recorded scale mask=%04x", mask);
+}
+
+// The notes are discarded; the name stays.
+void clearCustomScale(Bhl *rc)
+{
+  rc->customMask.store(0, std::memory_order_relaxed);
+  rc->recording.store(0, std::memory_order_relaxed);
+  rc->recordMask.store(0, std::memory_order_relaxed);
+  bhlLog("custom: scale cleared");
+}
+
 
 // Every route into a parameter -- host automation, saved state, the UI -- goes through
 // here, so no path can leave a value the rest of the code would have to defend against.
@@ -496,62 +588,72 @@ void requestValueRescan(Bhl *rc)
   if (rc->host && rc->host->request_callback) rc->host->request_callback(rc->host);
 }
 
+void drainParamRequest(Bhl *rc, const GuiState::PendingRequest &request,
+                       const clap_output_events_t *out, uint32_t time)
+{
+  ParamId id = kParamVoicing;
+  bool isParamRequest = true;
+  switch (request.what)
+  {
+    case GuiState::Request::Voicing: id = kParamVoicing; break;
+    case GuiState::Request::Inversion: id = kParamInversion; break;
+    case GuiState::Request::ControlRoot: id = kParamControlRoot; break;
+    case GuiState::Request::TriggerStart: id = kParamTriggerStart; break;
+    case GuiState::Request::BorrowTop: id = kParamBorrowTop; break;
+    case GuiState::Request::BorrowSecond: id = kParamBorrowSecond; break;
+    case GuiState::Request::BorrowThird: id = kParamBorrowThird; break;
+    case GuiState::Request::BorrowFourth: id = kParamBorrowFourth; break;
+    case GuiState::Request::ContraryMotion: id = kParamContraryMotion; break;
+    case GuiState::Request::VelBottom: id = kParamVelBottom; break;
+    case GuiState::Request::VelSecond: id = kParamVelSecond; break;
+    case GuiState::Request::VelThird: id = kParamVelThird; break;
+    case GuiState::Request::VelTop: id = kParamVelTop; break;
+    case GuiState::Request::VelContrary: id = kParamVelContrary; break;
+    default: isParamRequest = false; break;
+  }
+  if (!isParamRequest) return;
+
+  const double value = sanitizeParam(id, request.value);
+  rc->params[id].store(value, std::memory_order_relaxed);
+  if (!pushParam(out, time, id, value)) requestValueRescan(rc);
+}
+
 void drainGuiRequests(Bhl *rc, const clap_output_events_t *out, uint32_t time)
 {
   GuiState::PendingRequest request;
+  bool stateTouched = false;
   while (rc->gui.popRequest(&request))
   {
-    ParamId id = kParamVoicing;
     switch (request.what)
     {
-      case GuiState::Request::Voicing:
-        id = kParamVoicing;
+      case GuiState::Request::ScaleMode:
+        rc->customMode.store(request.value != 0 ? 1 : 0, std::memory_order_relaxed);
+        cancelRecording(rc);  // Switching modes cancels a recording in progress.
+        stateTouched = true;
         break;
-      case GuiState::Request::Inversion:
-        id = kParamInversion;
+      case GuiState::Request::RecordStart:
+        startRecording(rc);
+        stateTouched = true;
         break;
-      case GuiState::Request::ControlRoot:
-        id = kParamControlRoot;
+      case GuiState::Request::RecordCancel:
+        cancelRecording(rc);
+        stateTouched = true;
         break;
-      case GuiState::Request::TriggerStart:
-        id = kParamTriggerStart;
+      case GuiState::Request::Clear:
+        clearCustomScale(rc);
+        stateTouched = true;
         break;
-      case GuiState::Request::BorrowTop:
-        id = kParamBorrowTop;
+      case GuiState::Request::Name:
+        rc->gui.setCustomName(request.name);
+        stateTouched = true;
         break;
-      case GuiState::Request::BorrowSecond:
-        id = kParamBorrowSecond;
-        break;
-      case GuiState::Request::BorrowThird:
-        id = kParamBorrowThird;
-        break;
-      case GuiState::Request::BorrowFourth:
-        id = kParamBorrowFourth;
-        break;
-      case GuiState::Request::ContraryMotion:
-        id = kParamContraryMotion;
-        break;
-      case GuiState::Request::VelBottom:
-        id = kParamVelBottom;
-        break;
-      case GuiState::Request::VelSecond:
-        id = kParamVelSecond;
-        break;
-      case GuiState::Request::VelThird:
-        id = kParamVelThird;
-        break;
-      case GuiState::Request::VelTop:
-        id = kParamVelTop;
-        break;
-      case GuiState::Request::VelContrary:
-        id = kParamVelContrary;
+      default:
+        drainParamRequest(rc, request, out, time);
         break;
     }
-
-    const double value = sanitizeParam(id, request.value);
-    rc->params[id].store(value, std::memory_order_relaxed);
-    if (!pushParam(out, time, id, value)) requestValueRescan(rc);
   }
+
+  if (stateTouched) requestValueRescan(rc);
 }
 
 // ---------------------------------------------------------------------------
@@ -776,6 +878,22 @@ void handleControlKey(Bhl *rc, const clap_event_note_t *note, bool on)
     rc->gui.controlOff(note->key);
   }
 
+  // In custom mode the recorded scale drives the pipeline, and held notes never
+  // re-resolve anything. While recording, each fresh control-zone press collects its
+  // pitch class, and the 8th distinct class latches the scale.
+  if (rc->customMode.load(std::memory_order_relaxed) != 0)
+  {
+    if (on && rc->recording.load(std::memory_order_relaxed) != 0)
+    {
+      const uint16_t mask =
+          static_cast<uint16_t>(rc->recordMask.load(std::memory_order_relaxed) |
+                                (1u << (note->key % 12)));
+      rc->recordMask.store(mask, std::memory_order_relaxed);
+      if (popcountMask(mask) >= kScaleNoteCount) finishRecording(rc);
+    }
+    return;
+  }
+
   // Nothing held means pass-through mode; the latched selection is left as is.
   if (rc->controlHeldKeys == 0) return;
 
@@ -903,7 +1021,7 @@ bool undoBorrow(Bhl *rc, const ScaleSelection &sel, const clap_event_note_t *not
 // chord is re-triggered. Returns true when anything was restored.
 bool restoreBorrowedForm(Bhl *rc, const clap_event_note_t *note, const clap_output_events_t *out)
 {
-  const ScaleSelection sel = decodeSelection(rc->selection.load(std::memory_order_relaxed));
+  const ScaleSelection sel = activeSelection(rc);
   const BorrowSettings borrow = rc->borrowSettings();
 
   bool restored = false;
@@ -981,7 +1099,7 @@ void triggerChord(Bhl *rc, const clap_event_note_t *note, const clap_event_heade
   // Re-triggering a key that is already sounding releases the previous chord first.
   releaseAllMatching(rc, note->channel, note->key, out, note->header.time, 0.0);
 
-  const ScaleSelection sel = decodeSelection(rc->selection.load(std::memory_order_relaxed));
+  const ScaleSelection sel = activeSelection(rc);
   const auto voicing = static_cast<VoicingType>(rc->paramInt(kParamVoicing));
   const auto inversion = rc->inversion();
   const BorrowSettings borrow = rc->borrowSettings();
@@ -1163,7 +1281,9 @@ void handleEvent(Bhl *rc, const clap_event_header_t *hdr, const clap_output_even
         case Zone::Trigger:
           // With nothing held in the control zone no scale is in force, so the key
           // passes through untouched rather than sounding a latched scale's stack.
-          if (rc->controlHeldKeys == 0)
+          // In custom mode a recorded scale in force is the same, but an empty
+          // custom scale has nothing to play either.
+          if (!scaleInForce(rc))
           {
             forwardNoteOn(rc, out, hdr);
             break;
@@ -1512,68 +1632,139 @@ const clap_plugin_audio_ports_t kAudioPortsExtension = {audioPortsCount, audioPo
 // clap_plugin_state
 // ---------------------------------------------------------------------------
 
-constexpr uint32_t kStateVersion = 5;
+constexpr uint32_t kStateVersion = 6;
+
+// Read all `bytes` bytes from the stream or fail.
+static bool readAll(const clap_istream_t *stream, void *dst, uint64_t bytes)
+{
+  auto *p = static_cast<uint8_t *>(dst);
+  uint64_t left = bytes;
+  while (left > 0)
+  {
+    const int64_t read = stream->read(stream, p, left);
+    if (read < 0 || read == 0) return false;
+    p += read;
+    left -= static_cast<uint64_t>(read);
+  }
+  return true;
+}
+
+// Write all `bytes` bytes to the stream or fail.
+static bool writeAll(const clap_ostream_t *stream, const void *src, uint64_t bytes)
+{
+  const auto *p = static_cast<const uint8_t *>(src);
+  uint64_t left = bytes;
+  while (left > 0)
+  {
+    const int64_t written = stream->write(stream, p, left);
+    if (written <= 0) return false;
+    p += written;
+    left -= static_cast<uint64_t>(written);
+  }
+  return true;
+}
+
+// Layout v6: version, kNumParams, params, selection (auto), customMode, customMask,
+// nameLen, then 33 bytes of name (NUL-padded). V5 is the same minus the last four
+// doubles and the name; it loads as auto with an empty custom scale.
+constexpr int kStateDoubles = 2 + kNumParams + 3 + 1;  // 2 header + params + selection + 3 custom
 
 bool CLAP_ABI stateSave(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
   Bhl *rc = self(plugin);
 
-  double blob[2 + kNumParams + 1];
+  double blob[kStateDoubles];
   blob[0] = kStateVersion;
   blob[1] = kNumParams;
   for (int i = 0; i < kNumParams; ++i) blob[2 + i] = rc->paramValue(static_cast<ParamId>(i));
   blob[2 + kNumParams] = rc->selection.load(std::memory_order_relaxed);
-  bhlLog("stateSave v=%u size=%zu params=[%.1f %.1f %.1f] sel=%d", kStateVersion, sizeof(blob),
-         blob[2], blob[3], blob[4], (int)blob[5]);
+  blob[3 + kNumParams] = rc->customMode.load(std::memory_order_relaxed);
+  blob[4 + kNumParams] = rc->customMask.load(std::memory_order_relaxed);
+  char name[33] = {};
+  rc->gui.customNameCopy(name, 33);
+  const int nameLen = static_cast<int>(strnlen(name, 32));
+  blob[5 + kNumParams] = nameLen;
+  bhlLog("stateSave v=%u size=%zu params=[%.1f %.1f %.1f] sel=%d mode=%d mask=%04x name=%d",
+         kStateVersion, sizeof(blob), blob[2], blob[3], blob[4], (int)blob[2 + kNumParams],
+         (int)blob[3 + kNumParams], (int)blob[4 + kNumParams], nameLen);
 
-  const auto *bytes = reinterpret_cast<const uint8_t *>(blob);
-  uint64_t remaining = sizeof(blob);
-  while (remaining > 0)
-  {
-    const int64_t written = stream->write(stream, bytes, remaining);
-    if (written <= 0) return false;
-    bytes += written;
-    remaining -= static_cast<uint64_t>(written);
-  }
-  return true;
+  if (!writeAll(stream, blob, sizeof(blob))) return false;
+  return writeAll(stream, name, 33);
 }
 
 bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *stream)
 {
   Bhl *rc = self(plugin);
 
-  // Seeded with the values in force, so a stream that ends early leaves those parameters
-  // as they are instead of collapsing them to their minimum.
-  double blob[2 + kNumParams + 1];
-  blob[0] = 0;
-  blob[1] = 0;
-  for (int i = 0; i < kNumParams; ++i) blob[2 + i] = rc->paramValue(static_cast<ParamId>(i));
-  blob[2 + kNumParams] = rc->selection.load(std::memory_order_relaxed);
+  double header[2] = {0, 0};
+  if (!readAll(stream, header, sizeof(header))) return false;
+  const int version = static_cast<int>(std::lround(header[0]));
+  if (version != 5 && version != 6) return false;
+  if (std::lround(header[1]) != kNumParams) return false;
 
-  auto *bytes = reinterpret_cast<uint8_t *>(blob);
-  uint64_t remaining = sizeof(blob);
-  while (remaining > 0)
+  // The tail carries params, the auto selection, and (v6) custom mode/mask/nameLen.
+  double tail[kNumParams + 4] = {};
+  for (int i = 0; i < kNumParams; ++i)
+    tail[i] = rc->paramValue(static_cast<ParamId>(i));
+  tail[kNumParams] = rc->selection.load(std::memory_order_relaxed);
+
+  const uint64_t tailBytes =
+      (version == 6 ? (static_cast<uint64_t>(kNumParams) + 4) * sizeof(double)
+                    : (static_cast<uint64_t>(kNumParams) + 1) * sizeof(double));
+  if (!readAll(stream, tail, tailBytes)) return false;
+
+  if (version == 6)
   {
-    const int64_t read = stream->read(stream, bytes, remaining);
-    if (read < 0) return false;
-    if (read == 0) break;  // Truncated; caught below.
-    bytes += read;
-    remaining -= static_cast<uint64_t>(read);
+    char name[33] = {};
+    if (!readAll(stream, name, 33)) return false;
+    const int nameLen = static_cast<int>(std::lround(tail[kNumParams + 3]));
+    int clamped = nameLen <= 32 ? nameLen : 32;
+    if (clamped < 0) clamped = 0;
+    char buf[33] = {};
+    memcpy(buf, name, clamped);
+    rc->gui.setCustomName(buf);
   }
 
-  // Refuse anything written by a different layout, or cut short: keeping the defaults is
-  // recoverable, loading the wrong values into the wrong parameters is not.
-  if (remaining != 0) return false;
-  if (blob[0] != kStateVersion) return false;
-  if (blob[1] != kNumParams) return false;
-
   for (int i = 0; i < kNumParams; ++i)
-    rc->params[i].store(sanitizeParam(i, blob[2 + i]), std::memory_order_relaxed);
-  const double sel = blob[2 + kNumParams];
+    rc->params[i].store(sanitizeParam(i, tail[i]), std::memory_order_relaxed);
+  const double sel = tail[kNumParams];
   if (std::isfinite(sel) && sel >= 0 && sel < static_cast<double>(ScaleFamily::Count) * 12)
     rc->selection.store(static_cast<int>(std::round(sel)), std::memory_order_relaxed);
-  bhlLog("stateLoad v=%d ok=1 params=[%.1f %.1f %.1f] sel=%d", (int)blob[0], blob[2], blob[3],
-         blob[4], (int)rc->selection.load(std::memory_order_relaxed));
+
+  // The custom scale is restored wholesale: version 5 predates it, so it loads as
+  // auto with an empty custom scale.
+  if (version == 6)
+  {
+    const int mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
+    if (mode != 0 && mode != 1) return false;
+    const int mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
+    if (mask < 0 || mask > 0xfff) return false;
+    if (mask != 0)
+    {
+      int bits = 0;
+      for (int pc = 0; pc < 12; ++pc) bits += (mask >> pc) & 1u;
+      if (bits != kScaleNoteCount) return false;  // Not a valid recorded scale.
+    }
+    rc->customMode.store(mode, std::memory_order_relaxed);
+    rc->customMask.store(static_cast<uint16_t>(mask), std::memory_order_relaxed);
+  }
+  else
+  {
+    rc->customMode.store(0, std::memory_order_relaxed);
+    rc->customMask.store(0, std::memory_order_relaxed);
+    rc->gui.setCustomName("");
+  }
+  rc->recording.store(0, std::memory_order_relaxed);
+  rc->recordMask.store(0, std::memory_order_relaxed);
+
+  // Mirror the restored fields into the view; the load happens off the audio thread
+  // and nothing else would refresh the mirror.
+  rc->publishToGui();
+
+  bhlLog("stateLoad v=%d ok=1 params=[%.1f %.1f %.1f] sel=%d mode=%d mask=%04x", version,
+         tail[0], tail[1], tail[2], (int)rc->selection.load(std::memory_order_relaxed),
+         (int)rc->customMode.load(std::memory_order_relaxed),
+         (int)rc->customMask.load(std::memory_order_relaxed));
   return true;
 }
 

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 #include "bhl_gui.h"
 #include "chord_engine.h"
@@ -365,12 +366,9 @@ NSString *pitchName(int key)
 
 bool inScale(int pc, const ScaleSelection &sel)
 {
-  const int *offsets = scaleOffsets(sel.family);
-  if (!offsets) return false;
-  const int d = (pc - sel.keyPc + 12) % 12;
-  for (int i = 0; i < kScaleNoteCount; ++i)
-    if (offsets[i] == d) return true;
-  return false;
+  const uint16_t pcs = absolutePitchClasses(sel);
+  if (!pcs) return false;
+  return (pcs >> (((pc % 12) + 12) % 12)) & 1u;
 }
 
 // The plugin encodes the selection as family * 12 + key pitch class; decode it the same
@@ -397,6 +395,12 @@ struct Snapshot
   int contraryMotion = -1;
   int controlRoot = -1;
   int triggerStart = -1;
+  int customMode = -1;
+  int recording = -1;
+  uint16_t recordMask = 0;
+  uint16_t customMask = 0;
+  char customName[33] = {};
+  int customNameLen = -1;
   double vel[kVelStepperCount] = {};
 
   bool operator==(const Snapshot &o) const
@@ -412,6 +416,12 @@ struct Snapshot
            contraryMotion == o.contraryMotion &&
            controlRoot == o.controlRoot &&
            triggerStart == o.triggerStart &&
+           customMode == o.customMode &&
+           recording == o.recording &&
+           recordMask == o.recordMask &&
+           customMask == o.customMask &&
+           (customNameLen == o.customNameLen &&
+            std::memcmp(customName, o.customName, customNameLen) == 0) &&
            vel[0] == o.vel[0] && vel[1] == o.vel[1] && vel[2] == o.vel[2] &&
            vel[3] == o.vel[3] && vel[4] == o.vel[4];
   }
@@ -437,6 +447,17 @@ Snapshot takeSnapshot(GuiState *state)
   s.contraryMotion = state->contraryMotion.load(std::memory_order_relaxed);
   s.controlRoot = state->controlRoot.load(std::memory_order_relaxed);
   s.triggerStart = state->triggerStart.load(std::memory_order_relaxed);
+  s.customMode = state->customMode.load(std::memory_order_relaxed);
+  s.recording = state->recording.load(std::memory_order_relaxed);
+  s.recordMask = state->recordMask.load(std::memory_order_relaxed);
+  s.customMask = state->customMask.load(std::memory_order_relaxed);
+  {
+    const uint32_t len = state->customNameLen.load(std::memory_order_acquire);
+    s.customNameLen = static_cast<int>(len);
+    if (len > 32) s.customNameLen = 32;
+    std::memcpy(s.customName, state->customName, static_cast<size_t>(s.customNameLen));
+    s.customName[s.customNameLen] = 0;
+  }
   s.vel[0] = state->velBottom.load(std::memory_order_relaxed);
   s.vel[1] = state->velSecond.load(std::memory_order_relaxed);
   s.vel[2] = state->velThird.load(std::memory_order_relaxed);
@@ -451,8 +472,10 @@ Snapshot takeSnapshot(GuiState *state)
 {
   bhl::GuiState *_state;
   NSTimer *_timer;
+  NSTextField *_nameField;
   Snapshot _lastDrawn;
   int _velDragIndex;  // The fader slot being dragged, -1 when none.
+  id _escapeMonitor;  // Local Escape monitor while we are alive (set in init).
   // The zone stepper button being held: its stepper (0 control, 1 trigger), the step
   // direction, and the repeat timer that keeps stepping while the button is down.
   int _zoneStepIndex;
@@ -460,7 +483,15 @@ Snapshot takeSnapshot(GuiState *state)
   NSTimer *_zoneStepTimer;
 }
 - (id)initWithState:(bhl::GuiState *)state;
+- (BOOL)acceptsFirstResponder;
 - (void)stopTimer;
+- (NSString *)customSubline;
+- (void)drawScaleControls;
+- (void)updateNameField;
+- (void)nameFieldChanged:(NSNotification *)note;
+- (NSRect)modeSwitchRect:(int)index;
+- (NSRect)recordButtonRect;
+- (NSRect)clearButtonRect;
 - (void)drawPanel:(NSRect)r title:(NSString *)title;
 - (void)drawSegButton:(NSRect)r title:(NSString *)title selected:(BOOL)selected
                green:(BOOL)green;
@@ -487,14 +518,193 @@ Snapshot takeSnapshot(GuiState *state)
   if (!self) return nil;
 
   _state = state;
+  _escapeMonitor = nil;
   _lastDrawn = Snapshot();
   _velDragIndex = -1;
+  _nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(kPad, 12, 460, 28)];
+  // The headline line's placeholder: the custom scale's name, editable in custom mode.
+  [_nameField setBordered:NO];
+  [_nameField setBezeled:NO];
+  [_nameField setBackgroundColor:[NSColor clearColor]];
+  [_nameField setDrawsBackground:NO];
+  [_nameField setEditable:YES];
+  [_nameField setSelectable:YES];
+  [_nameField setPlaceholderString:@"Custom scale"];
+  [_nameField setFont:[NSFont monospacedSystemFontOfSize:20 weight:NSFontWeightSemibold]];
+  [_nameField setTextColor:gray(0.96)];
+  [_nameField setAlignment:NSTextAlignmentLeft];
+  [_nameField setHidden:YES];
+  [self addSubview:_nameField];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(nameFieldChanged:)
+                                                 name:NSControlTextDidChangeNotification
+                                               object:_nameField];
+  // Escape cancels a recording in progress. Tab and Return blur the name field, and
+  // Escape blurs it too when there is no recording to cancel. The view does not own
+  // focus, so a local key monitor is the reliable route; other keys pass through.
+  // NB: do not capture self or the field in this block -- the monitor is removed in
+  // dealloc, and capturing them would keep the view alive past its lifetime. The
+  // resign itself is delivered to the name field in the mouseDown path (a strong
+  // reference); the keys just drive the window's first responder to nil.
+  bhl::GuiState *escapeState = _state;
+  _escapeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                                    handler:^NSEvent *(NSEvent *ev) {
+    const int recording = escapeState->recording.load(std::memory_order_relaxed);
+    const int keyCode = [ev keyCode];
+    if (recording != 0 && keyCode == 53)
+    {
+      escapeState->request(GuiState::Request::RecordCancel);
+      [[NSApp keyWindow] makeFirstResponder:nil];
+      return nil;  // Swallow the key event.
+    }
+    // Tab, Return, and Escape all leave the name field behind.
+    if (keyCode == 53 || keyCode == 48 || keyCode == 36)
+    {
+      if ([[NSApp keyWindow] firstResponder] != nil)
+      {
+        [[NSApp keyWindow] makeFirstResponder:nil];
+        return nil;  // Swallow the key event.
+      }
+    }
+    return ev;
+  }];
   _timer = [[NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0
                                              target:self
                                            selector:@selector(tick:)
                                            userInfo:nil
                                             repeats:YES] retain];
   return self;
+}
+
+- (void)dealloc
+{
+  if (_escapeMonitor != nil)
+  {
+    [NSEvent removeMonitor:_escapeMonitor];
+    _escapeMonitor = nil;
+  }
+  if (_nameField)
+  {
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                       name:NSControlTextDidChangeNotification
+                                                     object:_nameField];
+    [_nameField release];
+  }
+  [self stopTimer];
+  [self stopZoneRepeat];
+  [super dealloc];
+}
+
+- (NSRect)modeSwitchRect:(int)index
+{
+  (void)index;
+  // The mode switch sits right of the zone steppers, in the steppers row.
+  return NSMakeRect(388 + index * 68, 282, 64, 36);
+}
+
+- (NSRect)recordButtonRect
+{
+  return NSMakeRect(524, 282, 128, 36);
+}
+
+- (NSRect)clearButtonRect
+{
+  return NSMakeRect(664, 282, 72, 36);
+}
+
+// The subline in custom mode: the recorded scale's notes, the recording progress, or
+// the hint to press the control zone.
+- (NSString *)customSubline
+{
+  if (_lastDrawn.recording)
+  {
+    int count = 0;
+    for (int pc = 0; pc < 12; ++pc)
+      if ((_lastDrawn.recordMask >> pc) & 1u) ++count;
+    const int remaining = kScaleNoteCount - count;
+    return [NSString stringWithFormat:@"Recording — press %d more keys in the control zone",
+                                     remaining];
+  }
+  const uint16_t mask = _lastDrawn.customMask;
+  if (mask == 0)
+    return @"Not recorded — press 8 notes in the control zone to set the scale";
+
+  // The recorded notes, ascending, as names.
+  NSMutableString *notes = [NSMutableString string];
+  for (int pc = 0; pc < 12; ++pc)
+  {
+    if (!((mask >> pc) & 1u)) continue;
+    if (notes.length > 0) [notes appendString:@" "];
+    [notes appendString:[NSString stringWithUTF8String:kNoteNames[pc]]];
+  }
+  return notes;
+}
+
+// Sculpted in the steppers row's right half: the mode switch, and (in custom mode)
+// the record and clear buttons.
+- (void)drawScaleControls
+{
+  const bool custom = _lastDrawn.customMode != 0;
+
+  [self drawSegButton:[self modeSwitchRect:0] title:@"Auto"
+              selected:!custom green:NO font:12];
+  [self drawSegButton:[self modeSwitchRect:1] title:@"Custom"
+              selected:custom green:NO font:12];
+
+  if (!custom) return;
+
+  const NSRect r = [self recordButtonRect];
+  if (_lastDrawn.recording)
+  {
+    int count = 0;
+    for (int pc = 0; pc < 12; ++pc)
+      if ((_lastDrawn.recordMask >> pc) & 1u) ++count;
+
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:7 yRadius:7];
+    [panelFill() setFill];
+    [path fill];
+    [rgb(0.878, 0.333, 0.333) setStroke];
+    [path setLineWidth:1];
+    [path stroke];
+
+    NSFont *font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold];
+    const CGFloat lineH = font.ascender - font.descender;
+    NSString *title = [NSString stringWithFormat:@"\u25cf %d/8", count];
+    drawText(title, NSMakeRect(r.origin.x, NSMidY(r) - lineH / 2, r.size.width, lineH), 11,
+             rgb(1.0, 0.61, 0.61), NSTextAlignmentCenter, NSFontWeightSemibold);
+  }
+  else
+  {
+    [self drawSegButton:r title:@"Record" selected:NO green:NO font:12];
+  }
+
+  if (_lastDrawn.customMask != 0)
+  {
+    [self drawSegButton:[self clearButtonRect] title:@"Clear" selected:NO green:NO font:11];
+  }
+}
+
+// Keeps the editable name field in step with the plugin's mirror, but never clobbers
+// the user's typing mid-edit.
+- (void)updateNameField
+{
+  const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
+  [_nameField setHidden:!custom];
+  if (!custom) return;
+  // Never clobber the text while the user is editing the field.
+  if ([[NSApp keyWindow] firstResponder] == _nameField) return;
+  char buf[33] = {};
+  _state->customNameCopy(buf, sizeof(buf));
+  NSString *want = [NSString stringWithUTF8String:buf];
+  if (![want isEqualToString:[_nameField stringValue]])
+    [_nameField setStringValue:want];
+}
+
+- (void)nameFieldChanged:(NSNotification *)note
+{
+  (void)note;
+  if (_state->customMode.load(std::memory_order_relaxed) == 0) return;
+  _state->request(GuiState::Request::Name, [[_nameField stringValue] UTF8String]);
 }
 
 - (void)stopTimer
@@ -505,13 +715,6 @@ Snapshot takeSnapshot(GuiState *state)
     [_timer release];
     _timer = nil;
   }
-}
-
-- (void)dealloc
-{
-  [self stopTimer];
-  [self stopZoneRepeat];
-  [super dealloc];
 }
 
 // Top-left origin keeps the layout arithmetic readable.
@@ -525,7 +728,14 @@ Snapshot takeSnapshot(GuiState *state)
   (void)timer;
 
   const Snapshot snapshot = takeSnapshot(_state);
-  if (snapshot == _lastDrawn) return;
+  if (snapshot == _lastDrawn)
+  {
+    // Nothing drawn-side changed; still sync the name field (a field out of date with
+    // the mirror should not linger).
+    [self updateNameField];
+    return;
+  }
+  [self updateNameField];
   [self setNeedsDisplay:YES];
 }
 
@@ -668,8 +878,11 @@ Snapshot takeSnapshot(GuiState *state)
 // zone the held notes and the scale itself share that zone's highlight.
 - (NSColor *)fillForKey:(int)key zone:(Zone)zone
 {
-  const ScaleSelection sel =
-      decodeSelectionLocal(_state->selection.load(std::memory_order_relaxed));
+  const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
+  const ScaleSelection sel = custom
+                                ? ScaleSelection{ScaleFamily::Custom, 0,
+                                                 _state->customMask.load(std::memory_order_relaxed)}
+                                : decodeSelectionLocal(_state->selection.load(std::memory_order_relaxed));
   const bool anyHeld =
       (_state->heldControl[0].load(std::memory_order_relaxed) |
        _state->heldControl[1].load(std::memory_order_relaxed)) != 0;
@@ -768,15 +981,47 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
     fillBar(std::max(triggerStart, low), cLo - 1);
     fillBar(std::max(triggerStart, cHi + 1), high);
   }
+
+  // While recording, the keys of the recorded set get an orange marker at the
+  // bottom of the key, and the keyboard rings in red.
+  if (_lastDrawn.recording != 0)
+  {
+    const uint16_t mask = _lastDrawn.recordMask;
+    [accent() setFill];
+    for (int key = low; key <= high; ++key)
+    {
+      if (!((mask >> (key % 12)) & 1u)) continue;
+      if (isWhiteNote(key))
+      {
+        const CGFloat x = area.origin.x + whitesBefore(low, key) * ww;
+        NSRectFill(NSMakeRect(x, area.origin.y + area.size.height - 6, ww - 1.0, 6));
+      }
+      else
+      {
+        const CGFloat x = area.origin.x + whitesBefore(low, key) * ww - bw / 2.0;
+        NSRectFill(NSMakeRect(x, area.origin.y + bh - 6, bw, 6));
+      }
+    }
+
+    // The red recording ring around the keyboard.
+    NSBezierPath *ring = [NSBezierPath bezierPathWithRoundedRect:area xRadius:4 yRadius:4];
+    [rgb(0.878, 0.333, 0.333) setStroke];
+    [ring setLineWidth:1];
+    [ring stroke];
+  }
 }
 
 - (void)drawRect:(NSRect)dirty
 {
   (void)dirty;
   _lastDrawn = takeSnapshot(_state);
+  [self updateNameField];
 
   const int rootKey = _lastDrawn.rootKey;
-  const ScaleSelection sel = decodeSelectionLocal(_lastDrawn.selection);
+  const bool custom = _lastDrawn.customMode != 0;
+  const ScaleSelection sel = custom
+                                ? ScaleSelection{ScaleFamily::Custom, 0, _lastDrawn.customMask}
+                                : decodeSelectionLocal(_lastDrawn.selection);
   const auto voicing = static_cast<VoicingType>(_lastDrawn.voicing);
 
   // Pass-through mode: no control notes held, so no scale is in force and the
@@ -789,18 +1034,28 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   // Header: the scale currently in force, and whether a chord is being played.
   const bool holding = (_lastDrawn.chord[0] || _lastDrawn.chord[1]) && rootKey >= 0;
 
-  NSString *headline =
-      anyHeld
-          ? (sel.family == ScaleFamily::DimComb
-                 ? [[NSString stringWithUTF8String:dimCombPairName(sel.keyPc)] stringByAppendingString:@" combination"]
-                 : [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
-                                [NSString stringWithUTF8String:scaleFamilyName(sel.family)]])
-          : @"";
-  drawText(headline, NSMakeRect(kPad, 14, 420, 26), 20, holding ? gray(0.96) : gray(0.62),
-           NSTextAlignmentLeft, NSFontWeightSemibold);
+  if (custom)
+  {
+    // The custom scale's name is editable in the name field (a subview); the headline
+    // line stays quiet behind it.
+  }
+  else
+  {
+    NSString *headline =
+        anyHeld
+            ? (sel.family == ScaleFamily::DimComb
+                   ? [[NSString stringWithUTF8String:dimCombPairName(sel.keyPc)] stringByAppendingString:@" combination"]
+                   : [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
+                                      [NSString stringWithUTF8String:scaleFamilyName(sel.family)]])
+            : @"";
+    drawText(headline, NSMakeRect(kPad, 14, 420, 26), 20, holding ? gray(0.96) : gray(0.62),
+             NSTextAlignmentLeft, NSFontWeightSemibold);
+  }
 
   NSString *subline;
-  if (holding)
+  if (custom)
+    subline = [self customSubline];
+  else if (holding)
     subline = [NSString stringWithFormat:@"Voicing: %s  ·  Top: %@ (MIDI %d)",
                           voicingTypeName(voicing), noteName(rootKey), rootKey];
   else
@@ -917,6 +1172,9 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
                  label:@"TRIGGER @" labelColor:accent()
                  value:noteName(_lastDrawn.triggerStart)];
 
+  // ---- Custom-scale controls, right of the zone steppers. ----
+  [self drawScaleControls];
+
   // ---- Keyboard: the single 88-key board with the control and trigger zones. ----
   [self drawKeyboardInRect:keyboardRect([self bounds].size.width)
                        low:kKeyboardLow
@@ -944,10 +1202,52 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   return 0;
 }
 
+- (BOOL)acceptsFirstResponder
+{
+  return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event
 {
   const NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
   const CGFloat viewWidth = [self bounds].size.width;
+
+  // While custom mode is active, clicks on the name field are the text's business.
+  const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
+  if (custom && NSPointInRect(p, [_nameField frame])) return;
+
+  // Any other click gives the name field up: the window's first responder becomes
+  // this view, so the field is no longer where keyboard input lands.
+  [[NSApp keyWindow] makeFirstResponder:self];
+
+  // The scale controls: the mode switch, record, and clear.
+  if (NSPointInRect(p, [self modeSwitchRect:0]))
+  {
+    _state->request(GuiState::Request::ScaleMode, 0.0);
+    [self setNeedsDisplay:YES];
+    return;
+  }
+  if (NSPointInRect(p, [self modeSwitchRect:1]))
+  {
+    _state->request(GuiState::Request::ScaleMode, 1.0);
+    [self setNeedsDisplay:YES];
+    return;
+  }
+  if (custom && NSPointInRect(p, [self recordButtonRect]))
+  {
+    const int recording = _state->recording.load(std::memory_order_relaxed);
+    _state->request(recording ? GuiState::Request::RecordCancel
+                              : GuiState::Request::RecordStart);
+    [self setNeedsDisplay:YES];
+    return;
+  }
+  if (custom && NSPointInRect(p, [self clearButtonRect]) &&
+      _state->customMask.load(std::memory_order_relaxed) != 0)
+  {
+    _state->request(GuiState::Request::Clear);
+    [self setNeedsDisplay:YES];
+    return;
+  }
 
   // The inversion row.
   {

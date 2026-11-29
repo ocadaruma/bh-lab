@@ -47,6 +47,29 @@ Based on Barry Harris's diminished scale, the plugin triggers a chord
       - Eb F A C (C diminished with Eb root)
       ...
 
+## custom scale
+
+- The plugin can be switched between **auto** mode (the held notes identify the scale,
+  as below) and **custom** mode (a recorded scale is used instead).
+- In custom mode the control zone is still required, but for a different purpose: it is
+  where an empty-armed record listens for notes, and the activation/gate for the
+  recorded scale.
+- The custom scale is recorded by pressing eight distinct notes in the control zone;
+  the 8th press latches the scale. A record starts by discarding the previous scale in
+  force -- the name is kept. Duplicates are ignored. Recording can be cancelled; the
+  recorded notes from before the start are gone from the recording.
+- The recorded scale is exactly the 8 pitch classes pressed, with no root ceremony:
+  the scale's root is the lowest recorded class (the same convention auto mode uses
+  for a named chord). The chords, borrowing, inversion, voicing, contrary motion and
+  the trigger-key rule are all unchanged; they just run against this 8-note scale.
+- The scale is remembered by the plugin in the same state blob that remembers the
+  latched selection and parameters (the host's project file and presets); the
+  custom-mode flag, the 8-note mask and the name all ride in that blob. The recording
+  progress and held keys are transient and never serialized.
+- The scale's name is typed into a small editable field in the header; it is kept
+  across recording/clear. Clearing the scale keeps the name; clearing the name is
+  editing it directly.
+
 ## control zone
 
 - Depending on the pressed notes, it will select the key and the scale type

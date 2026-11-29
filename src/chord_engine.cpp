@@ -14,26 +14,27 @@ struct FamilyDef
   const char *shortName;
   int offsets[kScaleNoteCount];
   int named[kStackedChordNotes];  // The even-degree chord, as intervals from the key.
-  int oddRootOffset;              // The odd-degree dim chord's root, offset from the key.
 };
 
-// The five C-root chord scales. The first four are the Barry Harris method (see
-// design.md); `named` is the 4-note chord that belongs to the family, and the odd
-// degrees hold the diminished chord rooted two semitones above the key. The last is
-// the combination of two diminished chords: its even degrees hold the dim chord at the
-// key, its odd degrees the dim chord one semitone above, so keys 0, 1 and 2 give the
-// three distinct combinations (Cdim+C#dim, C#dim+Ddim, Ddim+Cdim).
-constexpr FamilyDef kFamilies[static_cast<int>(ScaleFamily::Count)] = {
-    {"major 6th dim", "6dim",    {0, 2, 4, 5, 7, 8, 9, 11},  {0, 4, 7, 9},   2},
-    {"minor 6th dim", "m6dim",   {0, 2, 3, 5, 7, 8, 9, 11},  {0, 3, 7, 9},   2},
-    {"7th dim",       "7dim",    {0, 2, 4, 5, 7, 8, 10, 11}, {0, 4, 7, 10},  2},
-    {"7th ♭5 dim",    "7♭5dim",  {0, 2, 4, 5, 6, 8, 10, 11}, {0, 4, 6, 10},  2},
-    {"combination of diminished", "dim+dim", {0, 1, 3, 4, 6, 7, 9, 10}, {0, 3, 6, 9}, 1},
+// The built-in families' C-root chord scales. The first four are the Barry Harris
+// method (see design.md); `named` is the 4-note chord that belongs to the family, and
+// the odd degrees hold the diminished chord rooted two semitones above the key (one
+// semitone in DimComb's case). The last is the combination of two diminished chords:
+// its even degrees hold the dim chord at the key, its odd degrees the dim chord one
+// semitone above, so keys 0, 1 and 2 give the three distinct combinations.
+// The built-in families are indices 0..DimComb; the custom family (ScaleFamily::Custom)
+// is deliberately not in this table.
+constexpr FamilyDef kFamilies[static_cast<int>(ScaleFamily::Custom)] = {
+    {"major 6th dim", "6dim",    {0, 2, 4, 5, 7, 8, 9, 11},  {0, 4, 7, 9}},
+    {"minor 6th dim", "m6dim",   {0, 2, 3, 5, 7, 8, 9, 11},  {0, 3, 7, 9}},
+    {"7th dim",       "7dim",    {0, 2, 4, 5, 7, 8, 10, 11}, {0, 4, 7, 10}},
+    {"7th ♭5 dim",    "7♭5dim",  {0, 2, 4, 5, 6, 8, 10, 11}, {0, 4, 6, 10}},
+    {"combination of diminished", "dim+dim", {0, 1, 3, 4, 6, 7, 9, 10}, {0, 3, 6, 9}},
 };
 
 constexpr int kDimIntervals[kStackedChordNotes] = {0, 3, 6, 9};
 
-static_assert(sizeof(kFamilies) / sizeof(kFamilies[0]) == static_cast<size_t>(ScaleFamily::Count),
+static_assert(sizeof(kFamilies) / sizeof(kFamilies[0]) == static_cast<size_t>(ScaleFamily::Custom),
               "family table out of sync with the enum");
 
 constexpr const char *kVoicingNames[static_cast<int>(VoicingType::Count)] = {
@@ -71,9 +72,43 @@ uint16_t maskOfIntervals(const int *intervals, int count)
 }
 
 // The family's 4-note chord at a given root, as a pitch class mask.
+// The lowest set class of the mask: the lowest pressed pitch class. 0 for an empty mask.
+int lowestClass(uint16_t mask)
+{
+  for (int p = 0; p < 12; ++p)
+    if ((mask >> p) & 1u) return p;
+  return 0;
+}
+
+// The built-in families are indices 0..DimComb; the custom family lives outside the
+// table and is handled separately.
+bool isBuiltIn(int f)
+{
+  return f >= 0 && f <= static_cast<int>(ScaleFamily::DimComb);
+}
+
+// The 8 offsets of a custom scale (the recorded pitch classes), ascending, relative
+// to the lowest recorded class: the root. Requires exactly 8 bits set.
+bool customOffsets(uint16_t mask, int out[kScaleNoteCount])
+{
+  const uint16_t m = mask & 0xfff;
+  int count = 0;
+  for (int pc = 0; pc < 12; ++pc)
+    if ((m >> pc) & 1u) ++count;
+  if (count != kScaleNoteCount) return false;
+
+  const int root = lowestClass(m);
+  int i = 0;
+  for (int pc = 0; pc < 12; ++pc)
+    if ((m >> pc) & 1u) out[i++] = pc - root;
+  return true;
+}
+
 uint16_t namedMaskAt(ScaleFamily family, int rootPc)
 {
-  const FamilyDef &def = kFamilies[static_cast<int>(family)];
+  const int f = static_cast<int>(family);
+  if (!isBuiltIn(f)) return 0;
+  const FamilyDef &def = kFamilies[f];
   return rotateMask(maskOfIntervals(def.named, kStackedChordNotes), rootPc % 12);
 }
 
@@ -83,36 +118,53 @@ bool covers(uint16_t mask, uint16_t chord)
   return (mask & chord) == mask;
 }
 
-// The lowest set class of the mask: the lowest pressed pitch class.
-int lowestClass(uint16_t mask)
-{
-  int p = 0;
-  while (!((mask >> p) & 1u)) ++p;
-  return p;
-}
-
 }  // namespace
 
 const int *scaleOffsets(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
-  return inRange(f, static_cast<int>(ScaleFamily::Count)) ? kFamilies[f].offsets : nullptr;
+  return isBuiltIn(f) ? kFamilies[f].offsets : nullptr;
 }
 
 uint16_t scalePitchClasses(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
-  return inRange(f, static_cast<int>(ScaleFamily::Count)) ? maskOfIntervals(kFamilies[f].offsets,
-                                                                         kScaleNoteCount)
-                                                          : 0;
+  return isBuiltIn(f) ? maskOfIntervals(kFamilies[f].offsets, kScaleNoteCount) : 0;
+}
+
+bool offsetsFor(const ScaleSelection &sel, int out[kScaleNoteCount])
+{
+  const int f = static_cast<int>(sel.family);
+  if (f == static_cast<int>(ScaleFamily::Custom))
+    return customOffsets(sel.customMask, out);
+  if (!isBuiltIn(f)) return false;
+  for (int i = 0; i < kScaleNoteCount; ++i) out[i] = kFamilies[f].offsets[i];
+  return true;
+}
+
+int rootPcOf(const ScaleSelection &sel)
+{
+  const int f = static_cast<int>(sel.family);
+  if (f == static_cast<int>(ScaleFamily::Custom))
+  {
+    const uint16_t m = sel.customMask & 0xfff;
+    return m ? lowestClass(m) : 0;
+  }
+  return isBuiltIn(f) ? sel.keyPc : 0;
+}
+
+uint16_t absolutePitchClasses(const ScaleSelection &sel)
+{
+  const int f = static_cast<int>(sel.family);
+  if (f == static_cast<int>(ScaleFamily::Custom)) return sel.customMask & 0xfff;
+  if (!isBuiltIn(f)) return 0;
+  return rotateMask(maskOfIntervals(kFamilies[f].offsets, kScaleNoteCount), sel.keyPc);
 }
 
 uint16_t namedChordPitchClasses(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
-  return inRange(f, static_cast<int>(ScaleFamily::Count))
-             ? maskOfIntervals(kFamilies[f].named, kStackedChordNotes)
-             : 0;
+  return isBuiltIn(f) ? maskOfIntervals(kFamilies[f].named, kStackedChordNotes) : 0;
 }
 
 uint16_t dimChordPitchClasses(int rootPc)
@@ -159,7 +211,7 @@ bool selectScale(uint16_t pitchClassMask, ScaleSelection *out)
   // chord; it is only selected by the rule above. Families are tried in preference
   // order.
   const int minPc = lowestClass(pitchClassMask);
-  const int count = static_cast<int>(ScaleFamily::Count);
+  const int count = static_cast<int>(ScaleFamily::Custom);
   for (int f = 0; f < count; ++f)
   {
     if (f == static_cast<int>(ScaleFamily::DimComb)) continue;
@@ -213,24 +265,29 @@ int degreeShift(BorrowDir dir)
   }
 }
 
-// The root-position stack of degree `degree`, ascending: [root, 3rd, 5th, 7th]. The
-// root is the degree's own scale note; the other three classes come from the chord the
-// degree belongs to -- the family's named chord (even degrees, at the key) or the
-// diminished chord (odd degrees, at the key plus the family's odd offset) -- and
-// always sit above the root, within its octave.
-void rootPositionStack(const FamilyDef &def, int keyPc, int degree, int classes[4])
+// The root-position stack of degree `degree`: the four scale notes the Barry Harris
+// stack walks, one note at a time skipping a note between voices -- the degree's own
+// scale note, and the next three degrees along the scale, mod 8: [root, 3rd, 5th, 7th].
+// The whole pipeline (borrowing, inversion, voicing, contrary motion) builds on these
+// classes, so they are shared by the built-in families and the recorded custom scale.
+void rootPositionStack(const ScaleSelection &sel, int degree, int classes[4])
 {
-  const int root = (keyPc + def.offsets[degree]) % 12;
-  const uint16_t mask = (degree % 2 == 0)
-                            ? rotateMask(maskOfIntervals(def.named, kStackedChordNotes),
-                                         keyPc % 12)
-                            : rotateMask(maskOfIntervals(kDimIntervals, kStackedChordNotes),
-                                        (keyPc + def.oddRootOffset) % 12);
-
-  classes[0] = root;
-  int idx = 1;
-  for (int c = root + 1; idx < kStackedChordNotes; ++c)
-    if ((mask >> (c % 12)) & 1u) classes[idx++] = c % 12;
+  if (!inRange(degree, kScaleNoteCount))
+  {
+    classes[0] = classes[1] = classes[2] = classes[3] = 0;
+    return;
+  }
+  int off[kScaleNoteCount];
+  if (!offsetsFor(sel, off))
+  {
+    classes[0] = classes[1] = classes[2] = classes[3] = 0;
+    return;
+  }
+  const int root = rootPcOf(sel);
+  classes[0] = (root + off[degree]) % 12;
+  classes[1] = (root + off[(degree + 2) % kScaleNoteCount]) % 12;
+  classes[2] = (root + off[(degree + 4) % kScaleNoteCount]) % 12;
+  classes[3] = (root + off[(degree + 6) % kScaleNoteCount]) % 12;
 }
 
 void applyDropVoicing(int voices[], int &count, VoicingType voicing);
@@ -312,22 +369,18 @@ void applyDropVoicing(int voices[], int &count, VoicingType voicing)
 
 void rootPositionChordClasses(const ScaleSelection &sel, int degree, int classes[4])
 {
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return;
-  rootPositionStack(kFamilies[f], sel.keyPc, inRange(degree, kScaleNoteCount) ? degree : 0,
-                    classes);
+  rootPositionStack(sel, degree, classes);
 }
 
 void borrowedChordClasses(const ScaleSelection &sel, int degree, const BorrowSettings &borrow,
                           int classes[4])
 {
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return;
+  int off[kScaleNoteCount];
+  if (!offsetsFor(sel, off)) return;
   const int d = inRange(degree, kScaleNoteCount) ? degree : 0;
 
   int rootPos[kScaleNoteCount][kStackedChordNotes];
-  for (int i = 0; i < kScaleNoteCount; ++i) rootPositionStack(kFamilies[f], sel.keyPc, i,
-                                                              rootPos[i]);
+  for (int i = 0; i < kScaleNoteCount; ++i) rootPositionStack(sel, i, rootPos[i]);
 
   // Voice j (0..3 from the root) is taken from the chord one scale degree away when
   // its switch is set: the adjacent chord's voice in the same stack position.
@@ -342,7 +395,7 @@ void borrowedChordClasses(const ScaleSelection &sel, int degree, const BorrowSet
 void invertedChordClasses(const ScaleSelection &sel, int degree, const BorrowSettings &borrow,
                           InversionType inversion, int classes[4])
 {
-  int borrowed[kStackedChordNotes];
+  int borrowed[kStackedChordNotes] = {};
   borrowedChordClasses(sel, degree, borrow, borrowed);
 
   // Rotate the borrowed stack within its octave: the inverted stack's root is the
@@ -358,8 +411,6 @@ void invertedChordClasses(const ScaleSelection &sel, int degree, const BorrowSet
 Chord buildDegreeChord(const ScaleSelection &sel, int degree, int topKey, VoicingType voicing,
                        const BorrowSettings &borrow)
 {
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return Chord();
   if (!inRange(degree, kScaleNoteCount)) return Chord();
 
   int classes[kStackedChordNotes];
@@ -372,8 +423,8 @@ Chord buildBorrowedChord(const ScaleSelection &sel, int topKey, VoicingType voic
 {
   if (outDegree) *outDegree = -1;
 
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return Chord();
+  int off[kScaleNoteCount];
+  if (!offsetsFor(sel, off)) return Chord();
   if (topKey < 0 || topKey > 127) return Chord();
   const int pc = topKey % 12;
 
@@ -400,13 +451,11 @@ Chord buildOverrideChord(const ScaleSelection &sel, int degree, int triggerKey, 
 {
   Chord chord;
 
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return chord;
   if (!inRange(degree, kScaleNoteCount)) return chord;
   if (triggerKey < 0 || triggerKey > 127 || pressKey < 0 || pressKey > 127) return chord;
 
   int u[kStackedChordNotes];
-  rootPositionStack(kFamilies[f], sel.keyPc, degree, u);
+  rootPositionStack(sel, degree, u);
 
   const int T = triggerKey % 12;
   const int l = pressKey % 12;
@@ -461,12 +510,10 @@ Chord buildOverrideChord(const ScaleSelection &sel, int degree, int triggerKey, 
 bool isCancelledBorrowVoice(const ScaleSelection &sel, int degree, int pc,
                             const BorrowSettings &borrow)
 {
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return false;
   if (!inRange(degree, kScaleNoteCount)) return false;
 
   int classes[kStackedChordNotes];
-  rootPositionStack(kFamilies[f], sel.keyPc, degree, classes);
+  rootPositionStack(sel, degree, classes);
 
   const BorrowDir dir[kStackedChordNotes] = {borrow.fourth, borrow.third, borrow.second,
                                              borrow.top};
@@ -478,14 +525,13 @@ bool isCancelledBorrowVoice(const ScaleSelection &sel, int degree, int pc,
 
 int contraryNote(const ScaleSelection &sel, int sessionKey, int bottomKey, int pressKey)
 {
-  const int f = static_cast<int>(sel.family);
-  if (!inRange(f, static_cast<int>(ScaleFamily::Count))) return -1;
+  const uint16_t pcs = absolutePitchClasses(sel);
+  if (!pcs) return -1;
   if (sessionKey < 0 || sessionKey > 127 || bottomKey < 0 || bottomKey > 127 ||
       pressKey < 0 || pressKey > 127)
     return -1;
   if (pressKey <= sessionKey) return -1;
 
-  const uint16_t pcs = rotateMask(scalePitchClasses(sel.family), sel.keyPc);
   auto inScale = [&](int key) { return (pcs >> (key % 12)) & 1u; };
   if (!inScale(sessionKey) || !inScale(pressKey)) return -1;
 
@@ -529,13 +575,13 @@ const char *inversionTypeName(InversionType inversion)
 const char *scaleFamilyName(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
-  return inRange(f, static_cast<int>(ScaleFamily::Count)) ? kFamilies[f].name : "?";
+  return isBuiltIn(f) ? kFamilies[f].name : "custom scale";
 }
 
 const char *scaleFamilyShortName(ScaleFamily family)
 {
   const int f = static_cast<int>(family);
-  return inRange(f, static_cast<int>(ScaleFamily::Count)) ? kFamilies[f].shortName : "?";
+  return isBuiltIn(f) ? kFamilies[f].shortName : "custom";
 }
 
 const char *dimCombPairName(int keyPc)

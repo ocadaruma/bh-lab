@@ -37,6 +37,7 @@
     --key-black-border: #0d0d0d;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
   body {
     background: #0f1012;
     color: var(--text-dim);
@@ -208,6 +209,52 @@
   .key.black { height: 62%; background: var(--key-black); border: 1px solid var(--key-black-border); border-top: none; z-index: 2; }
   .zone-bar { position: absolute; top: 0; height: 6px; z-index: 3; }
 
+  /* ---- custom scale: mode switch + record button ---- */
+  .mode-switch {
+    position: absolute; top: 282px; left: 388px; width: 132px; height: 36px;
+    display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
+    background: var(--panel);
+  }
+  .mode-switch button {
+    flex: 1; background: none; border: none; color: var(--text-dim);
+    font: inherit; font-size: 12px; cursor: pointer;
+  }
+  .mode-switch button + button { border-left: 1px solid var(--line); }
+  .mode-switch button.selected { background: var(--accent); color: #1a1208; font-weight: 700; }
+  .mode-switch button:not(.selected):hover { color: var(--text-lit); }
+
+  .record-btn {
+    position: absolute; top: 282px; left: 534px; width: 132px; height: 36px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text-dim); font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    cursor: pointer; display: flex; align-items: center; justify-content: center;
+  }
+  .record-btn:hover { color: var(--text-lit); border-color: #3a3b40; }
+  .record-btn.recording { border-color: #e05555; color: #ff9a9a; }
+  .record-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #e05555; margin-right: 7px; animation: blink 1.1s infinite; }
+  @keyframes blink { 50% { opacity: 0.15; } }
+
+  .headline-input {
+    position: absolute; left: 20px; top: 14px; width: 460px; height: 26px;
+    background: transparent; border: none; outline: none;
+    font: inherit; font-size: 20px; font-weight: 700; color: #f0f0f0;
+    border-bottom: 1px dashed transparent;
+  }
+  .headline-input::placeholder { color: #54555b; }
+  .headline-input:focus { border-bottom-color: var(--accent); }
+
+  .clear-btn {
+    position: absolute; top: 282px; left: 678px; width: 72px; height: 36px;
+    background: transparent; border: 1px solid var(--line); border-radius: 8px;
+    color: var(--text-faint); font: inherit; font-size: 10.5px; letter-spacing: 0.06em;
+    cursor: pointer;
+  }
+  .clear-btn:hover { color: #ff9a9a; border-color: #e05555; }
+
+  .keyboard.recording { box-shadow: 0 0 0 1px #e05555; }
+  .keyboard.recording .key { cursor: pointer; }
+  .key.recorded { box-shadow: inset 0 -7px 0 var(--accent); }
+
   .hint {
     margin-top: 14px; font-size: 10.5px; color: #54555b; letter-spacing: 0.04em;
     text-align: center; max-width: 920px; line-height: 1.7;
@@ -222,6 +269,8 @@
 
   <div class="view" id="view">
     <div class="headline" id="headline">A minor 6th dim</div>
+    <input class="headline-input" id="name-input" type="text" maxlength="32"
+           placeholder="Custom scale" spellcheck="false" autocomplete="off" hidden>
     <div class="subline" id="subline"></div>
     <div class="status playing" id="status">playing</div>
 
@@ -265,6 +314,13 @@
       <button class="stepper-btn" data-step="1" aria-label="trigger start up">›</button>
     </div>
 
+    <div class="mode-switch" id="mode-switch" role="tablist" aria-label="Scale mode">
+      <button data-mode="auto" class="selected">Auto</button>
+      <button data-mode="custom">Custom</button>
+    </div>
+    <button class="record-btn" id="record-btn" hidden>Record</button>
+    <button class="clear-btn" id="clear-btn" hidden>Clear</button>
+
     <div class="keyboard" id="keyboard"></div>
   </div>
 
@@ -306,7 +362,29 @@ const state = {
   chordKeys: [64, 66, 69, 72],   // E3 F#3 A3 C4
   heldControl: [57, 60, 64, 66], // A2 C3 E3 F#3
   scalePcs: [9, 11, 0, 2, 4, 5, 6, 8],  // A minor 6th
+
+  // Custom-scale mode: recorded by pressing eight distinct notes in the control zone.
+  customMode: false,
+  recording: false,
+  recordSet: new Set(),
+  custom: null,              // { mask: uint16, rootPc: number }
+  customName: "",
 };
+
+// The 8 offsets of the recorded scale, ascending, relative to the root note.
+function customOffsets() {
+  if (!state.custom) return null;
+  const { mask, rootPc } = state.custom;
+  const offsets = [];
+  for (let pc = 0; pc < 12; ++pc) {
+    if (!((mask >> pc) & 1)) continue;
+    offsets.push(((pc - rootPc) % 12 + 12) % 12);
+  }
+  offsets.sort((a, b) => a - b);
+  return offsets;
+}
+
+function customNameOfPc(pc) { return NOTE_NAMES[pc % 12]; }
 
 function noteName(key) { return NOTE_NAMES[((key % 12) + 12) % 12] + (Math.floor(key / 12) - 2); }
 function isWhite(key) { return WHITE_PCS.has(((key % 12) + 12) % 12); }
@@ -339,7 +417,7 @@ function baseFill(zone, white) {
 function fillFor(key) {
   const zone = zoneOf(key);
   const white = isWhite(key);
-  if (state.playing) {
+  if (state.playing && !state.customMode) {
     if (state.chordKeys.includes(key)) return "#f09424";
     if (zone === "control" &&
         (state.heldControl.includes(key) || state.scalePcs.includes(((key % 12) + 12) % 12)))
@@ -357,6 +435,7 @@ function zoneSpan(low, high, lo, hi) {
 }
 
 function renderKeyboard() {
+  keyboard.classList.toggle("recording", state.recording);
   keyboard.innerHTML = "";
   const whites = whiteCount(LOW, HIGH);
   const ww = KEYBOARD_W / whites;
@@ -395,6 +474,8 @@ function renderKeyboard() {
     k.style.left = (whitesBefore(LOW, key) * ww) + "px";
     k.style.width = ww + "px";
     k.style.background = fillFor(key);
+    if (state.recording && state.recordSet.has(((key % 12) + 12) % 12)) k.classList.add("recorded");
+    k.addEventListener("pointerdown", () => onKeyClick(key));
     keyboard.appendChild(k);
   }
   const bw = ww * 0.62, bh = 72 * 0.62;
@@ -406,6 +487,8 @@ function renderKeyboard() {
     k.style.width = bw + "px";
     k.style.height = bh + "px";
     k.style.background = fillFor(key);
+    if (state.recording && state.recordSet.has(((key % 12) + 12) % 12)) k.classList.add("recorded");
+    k.addEventListener("pointerdown", () => onKeyClick(key));
     keyboard.appendChild(k);
   }
 }
@@ -559,19 +642,41 @@ triggerStepper.querySelectorAll(".stepper-btn").forEach(b =>
   b.addEventListener("click", () => stepTrigger(parseInt(b.dataset.step, 10))));
 
 // ---- Header ------------------------------------------------------------
-const headline = document.getElementById("headline");
 const subline = document.getElementById("subline");
 const status = document.getElementById("status");
 const toggleState = document.getElementById("toggle-state");
 
+const headline = document.getElementById("headline");
+const nameInput = document.getElementById("name-input");
+const modeSwitch = document.getElementById("mode-switch");
+const recordBtn = document.getElementById("record-btn");
+const clearBtn = document.getElementById("clear-btn");
+
+function customSubline() {
+  if (state.recording) return `Recording — press ${8 - state.recordSet.size} more keys in the control zone`;
+  if (!state.custom) return "Not recorded — press 8 notes in the control zone to set the scale";
+  const offsets = customOffsets();
+  const rootPc = state.custom.rootPc;
+  const names = offsets.map(off => NOTE_NAMES[((rootPc + off) % 12 + 12) % 12]);
+  return names.join(" ");
+}
+
 function updateSubline() {
+  if (state.customMode) {
+    subline.textContent = customSubline();
+    return;
+  }
   subline.textContent = state.playing
     ? `Voicing: ${VOICING_NAMES[state.voicing]}  ·  Top: ${state.sublineTop}`
     : "";
 }
 
 function renderHeader() {
-  headline.textContent = state.playing ? state.headline : "";
+  const custom = state.customMode;
+  headline.hidden = custom;
+  nameInput.hidden = !custom;
+  nameInput.value = state.customName;
+  if (!custom) headline.textContent = state.playing ? state.headline : "";
   headline.classList.toggle("quiet", !state.playing);
   updateSubline();
   status.textContent = state.playing ? "playing" : "ready";
@@ -584,6 +689,97 @@ toggleState.addEventListener("click", () => {
   renderHeader(); renderKeyboard();
 });
 
+// ---- Custom scale recording ---------------------------------------------
+function lowestClassOfMask(mask) {
+  for (let p = 0; p < 12; ++p) if ((mask >> p) & 1) return p;
+  return 0;
+}
+
+function finishRecording() {
+  let mask = 0;
+  for (const pc of state.recordSet) mask |= 1 << pc;
+  const rootPc = lowestClassOfMask(mask);
+  state.custom = { mask, rootPc };
+  state.recording = false;
+  state.recordSet = new Set();
+  renderRecordButton(); renderClearButton(); renderHeader(); renderKeyboard();
+}
+
+function cancelRecording() {
+  state.recording = false;
+  state.recordSet = new Set();
+  renderRecordButton(); renderClearButton(); renderHeader(); renderKeyboard();
+}
+
+function toggleRecording() {
+  if (state.recording) cancelRecording();
+  else {
+    // Arm recording: the previous scale is discarded as soon as the record starts;
+    // the name stays.
+    state.recording = true;
+    state.recordSet = new Set();
+    state.custom = null;
+    renderRecordButton(); renderClearButton(); renderHeader(); renderKeyboard();
+  }
+}
+
+function renderClearButton() {
+  clearBtn.hidden = !(state.customMode && state.custom);
+}
+
+function clearCustom() {
+  state.recording = false;
+  state.recordSet = new Set();
+  state.custom = null;          // The notes are discarded; the name stays.
+  renderRecordButton(); renderClearButton(); renderHeader(); renderKeyboard();
+}
+
+function renderRecordButton() {
+  recordBtn.hidden = !state.customMode;
+  if (!state.customMode) return;
+  if (state.recording) {
+    recordBtn.classList.add("recording");
+    recordBtn.innerHTML = `<span class="record-dot"></span>${state.recordSet.size}/8`;
+  } else {
+    recordBtn.classList.remove("recording");
+    recordBtn.textContent = "Record";
+  }
+}
+
+function onKeyClick(key) {
+  if (!state.recording) return;
+  if (zoneOf(key) !== "control") return;
+  const pc = ((key % 12) + 12) % 12;
+  if (state.recordSet.has(pc)) return;
+  state.recordSet.add(pc);
+  renderRecordButton();
+  renderHeader();
+  renderKeyboard();
+  if (state.recordSet.size >= 8) finishRecording();
+}
+
+function setMode(mode) {
+  const custom = mode === "custom";
+  if (custom === state.customMode) return;
+  if (state.recording) cancelRecording();
+  state.customMode = custom;
+  modeSwitch.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("selected", b.dataset.mode === mode));
+  renderRecordButton(); renderClearButton(); renderHeader(); renderKeyboard();
+}
+
+modeSwitch.querySelectorAll("button").forEach(b =>
+  b.addEventListener("click", () => setMode(b.dataset.mode)));
+recordBtn.addEventListener("click", toggleRecording);
+clearBtn.addEventListener("click", clearCustom);
+nameInput.addEventListener("input", () => { state.customName = nameInput.value; });
+nameInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") nameInput.blur();
+});
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape" && state.recording) cancelRecording();
+});
+
 // ---- Init --------------------------------------------------------------
 function init() {
   renderBorrow();
@@ -591,6 +787,7 @@ function init() {
   renderToggle();
   renderFaders();
   renderSteppers();
+  renderRecordButton(); renderClearButton();
   renderHeader();
   renderKeyboard();
 }

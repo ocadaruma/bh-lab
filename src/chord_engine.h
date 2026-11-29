@@ -8,12 +8,14 @@
 namespace bhl
 {
 
-// The chord scales of the Barry Harris method plus the combination of two diminished
-// chords. Each is an eight-note scale; stacked one note at a time (skipping a note
-// between voices) it yields 4-note chords alternating between the family's own chord
-// and the diminished chord, each in its four inversions. For DimComb both chords are
-// diminished: the even degrees hold the dim chord at the key, the odd degrees the dim
-// chord one semitone above it; keys 0, 1 and 2 give the three distinct combinations.
+// The chord scales of the Barry Harris method, plus the combination of two diminished
+// chords and a recorded custom scale. Each is an eight-note scale; stacked one note at
+// a time (skipping a note between voices) it yields 4-note chords. The combined and
+// custom scales follow the same rule: the degrees are the eight scale notes, the stack
+// at degree d is the degrees d, d+2, d+4, d+6 mod 8 (the Barry Harris stack). For the
+// built-in families and DimComb the built-in table carries the family's offsets; the
+// custom scale carries its 8 pitch classes in ScaleSelection (the root is the lowest
+// recorded class).
 enum class ScaleFamily : int
 {
   Major6 = 0,
@@ -21,6 +23,7 @@ enum class ScaleFamily : int
   Seven,
   SevenB5,
   DimComb,
+  Custom,  // Recorded 8-note scale; the pitch classes ride in ScaleSelection.
   Count
 };
 
@@ -63,6 +66,7 @@ struct Chord
 // Semitone offsets of the family's eight-note scale, relative to its root.
 const int *scaleOffsets(ScaleFamily family);
 
+
 // The eight pitch classes of the family's scale, as a 12-bit mask relative to pc 0 (C).
 uint16_t scalePitchClasses(ScaleFamily family);
 
@@ -81,7 +85,24 @@ struct ScaleSelection
 {
   ScaleFamily family = ScaleFamily::Major6;
   int keyPc = 0;  // Pitch class of the family root.
+  // Pitch classes of the recorded scale (8 bits set) for ScaleFamily::Custom; ignored
+  // for the built-in families, and 0 when the custom scale is not yet recorded.
+  uint16_t customMask = 0;
 };
+
+// The eight offsets of the selection's scale (ascending, relative to the key) for
+// `out`, or false when the selection cannot be stacked -- an empty custom mask in
+// particular. Built-in families copy the static table; custom scales derive the
+// offsets from the recorded mask (root = the lowest recorded class).
+bool offsetsFor(const ScaleSelection &sel, int out[kScaleNoteCount]);
+
+// The scale's absolute pitch classes as a 12-bit mask (the family rotated by its key;
+// the recorded mask as-is for a custom scale).
+uint16_t absolutePitchClasses(const ScaleSelection &sel);
+
+// The scale's key (root) pitch class: the family key for built-in scales, the lowest
+// recorded class for a custom scale.
+int rootPcOf(const ScaleSelection &sel);
 
 // Identifies the scale from a 12-bit mask of held pitch classes.
 //

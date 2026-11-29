@@ -1,7 +1,7 @@
 // Renders the plugin view to a PNG without a host, so the UI can be eyeballed (and
 // diffed) without opening Logic.
 //
-// Usage: gui-preview <out.png> [idle|playing]
+// Usage: gui-preview <out.png> [idle|playing|custom|recording]
 
 #import <Cocoa/Cocoa.h>
 
@@ -30,9 +30,26 @@ int main(int argc, const char **argv)
 
     const char *mode = argc < 3 ? "playing" : argv[2];
 
+    if (strcmp(mode, "custom") == 0 || strcmp(mode, "recording") == 0)
+    {
+      // Custom mode: a recorded scale (C D E F G G# B, a Lydian-ish scale) with the
+      // name set, held control notes to keep the scale in force.
+      const uint16_t mask = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) |
+                            (1u << 7) | (1u << 8) | (1u << 11);  // C D D# E F G G# B
+      state.customMode.store(1);
+      state.customMask.store(mask);
+      state.setCustomName("Lydian-ish");
+      if (strcmp(mode, "recording") == 0)
+      {
+        state.recording.store(1);
+        state.recordMask.store((1u << 0) | (1u << 4) | (1u << 5) | (1u << 7));  // 4/8
+      }
+      for (int k : {57, 60, 64, 66}) state.controlOn(k);
+    }
+
     // A m6 with C4 on top: E3 F#3 A3 C4, and the control notes that identified the
     // scale held down.
-    if (strcmp(mode, "idle") != 0)
+    if (strcmp(mode, "idle") != 0 && strcmp(mode, "custom") != 0 && strcmp(mode, "recording") != 0)
     {
       const bhl::ScaleSelection sel{bhl::ScaleFamily::Minor6, 9};
       const bhl::Chord chord = bhl::buildStackedChord(sel, 72, bhl::VoicingType::Close);

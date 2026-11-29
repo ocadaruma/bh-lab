@@ -582,6 +582,80 @@ int main()
     expectTrue("contrary: out-of-scale press (D major 6th, F4)", contraryNote(d6, 62, 54, 65) == -1);
   }
 
+  // --- the recorded custom scale -------------------------------------------------
+  // A Lydian-ish scale: C D D# E F G G# B (the 8 pitch classes in the mask).
+  const uint16_t lydianMask = mask({0, 2, 3, 4, 5, 7, 8, 11});
+  const ScaleSelection custom = {ScaleFamily::Custom, 0, lydianMask};
+
+  expectTrue("custom: root is the lowest recorded class", rootPcOf(custom) == 0);
+  expectTrue("custom: offsets are ascending",
+             ([&] {
+                int off[kScaleNoteCount];
+                if (!offsetsFor(custom, off)) return false;
+                for (int i = 0; i + 1 < kScaleNoteCount; ++i)
+                  if (off[i] >= off[i + 1]) return false;
+                return true;
+              })());
+  expectTrue("custom: absolute pitch classes",
+             absolutePitchClasses(custom) == lydianMask);
+  expectTrue("custom: 8 offsets",
+             ([&] {
+                int off[kScaleNoteCount];
+                return offsetsFor(custom, off) && off[0] == 0 && off[7] == 11;
+              })());
+
+  // Degrees 0 and 2 stack exactly like the built-in skip-2 rule: degree 0 is
+  // C E G A-ish, degree 2 the same notes with the degree-2 root on top.
+  {
+    int classes[kStackedChordNotes];
+    rootPositionChordClasses(custom, 0, classes);
+    expectTrue("custom: degree 0 stack = C D# F G#",
+               classes[0] == 0 && classes[1] == 3 && classes[2] == 5 && classes[3] == 8);
+    rootPositionChordClasses(custom, 2, classes);
+    expectTrue("custom: degree 2 stack = D# F G# C",
+               classes[0] == 3 && classes[1] == 5 && classes[2] == 8 && classes[3] == 0);
+  }
+
+  // Trigger at E4 (pc 4): which degree matches? Its top class is 4: degree 4. The
+  // stack is E G G# C -- voiced E4 on top: G#3 B3? -- so check the top and the set.
+  {
+    int degree = -1;
+    const Chord chord =
+        buildBorrowedChord(custom, 64, VoicingType::Close, InversionType::Root, kNoBorrow, &degree);
+    expectTrue("custom: E4 triggers", degree == 5 && chord.count == 4);
+    expectTrue("custom: E4 on top",
+               chord.count == 4 && chord.notes[0] == 55 && chord.notes[1] == 59 &&
+                   chord.notes[2] == 62 && chord.notes[3] == 64);
+  }
+
+  // Out-of-scale trigger: Bb4 (pc 10, not in the scale) passes through.
+  {
+    int degree = -1;
+    const Chord chord =
+        buildBorrowedChord(custom, 70, VoicingType::Close, InversionType::Root, kNoBorrow, &degree);
+    expectTrue("custom: Bb4 passes through", chord.count == 0);
+  }
+
+  // Building from an empty mask: nothing stacks.
+  {
+    const ScaleSelection empty = {ScaleFamily::Custom, 0, 0};
+    expectTrue("custom: empty mask -- offsets fail", ([&] {
+      int off[kScaleNoteCount];
+      return !offsetsFor(empty, off);
+    })());
+    expectTrue("custom: empty mask -- chord fails",
+               buildStackedChord(empty, 60, VoicingType::Close).count == 0);
+  }
+
+  // Contrary motion follows the custom scale: session C3 (pc 0), press C4 (pc 0,
+  // one octave up = 8 scale steps). bottom C4 (pc 0). The walk down 8 octaves steps
+  // is 8 notes: nothing is found below C4 (C3 = the session key is C3; 8 steps down
+  // from C4 lands on B2-ish) -- spot check determinism instead of the pitch.
+  {
+    const int n = contraryNote(custom, 60, 48, 72);
+    expectTrue("custom: contrary note is in the scale or -1", n == -1 || (absolutePitchClasses(custom) >> (n % 12) & 1u));
+  }
+
   if (failures)
   {
     printf("\n%d test(s) failed\n", failures);

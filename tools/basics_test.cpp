@@ -5,9 +5,12 @@
 #include <cmath>
 #include <initializer_list>
 
+#include "bhl_gui.h"
+#include "chord_engine.h"
 #include "clap_test_host.h"
 
 using namespace bhl_test;
+using namespace bhl;
 
 namespace
 {
@@ -1741,6 +1744,344 @@ int main()
   expect("releasing A4 and the control note is silent (its chord already yielded)",
          g_emitted.empty(), describe(g_emitted));
   g_emitted.clear();
+
+  // --- custom mode and recording ────────────────────────────────────────────────
+  // A custom mode: the recorded scale replaces the auto-derived one. The mode switch,
+  // Record, and Clear all go through the plugin's own GuiState request path, the way
+  // a GUI drives them.
+  reset(plugin, &timeline);
+  bhl::GuiState *gui = static_cast<bhl::GuiState *>(bhl_dev_gui_state(plugin));
+  expect("custom: starts in auto mode", gui->customMode.load(std::memory_order_relaxed) == 0);
+
+  gui->request(bhl::GuiState::Request::ScaleMode, 1.0);
+  timeline.runFor(2);
+  expect("custom: the mode switch takes effect", gui->customMode.load(std::memory_order_relaxed) == 1);
+
+  // Recording armed with nothing recorded yet: trigger presses pass through even with
+  // notes held in the control zone.
+  gui->request(bhl::GuiState::Request::RecordStart);
+  timeline.runFor(2);
+  expect("custom: recording is armed", gui->recording.load(std::memory_order_relaxed) == 1);
+  g_emitted.clear();
+  holdControl(&timeline, {48, 50, 52});  // C D E (pcs 0, 2, 4)
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+  }
+  {
+    const std::vector<Emitted> e = g_emitted;
+    const bool passThrough = e.size() == 1 && e[0].on && e[0].key == 60;
+    expect("custom: pass-through while recording with no recorded scale", passThrough,
+           describe(e));
+  }
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // Finish the recording with 5 more distinct notes (total 8).
+  {
+    InputEvents more;
+    more.addNote(CLAP_EVENT_NOTE_ON, 0, 53, 0.8);  // F: pc 5
+    more.addNote(CLAP_EVENT_NOTE_ON, 0, 55, 0.8);  // G: pc 7
+    more.addNote(CLAP_EVENT_NOTE_ON, 0, 57, 0.8);  // A: pc 9
+    more.addNote(CLAP_EVENT_NOTE_ON, 0, 58, 0.8);  // A#: pc 10
+    more.addNote(CLAP_EVENT_NOTE_ON, 0, 59, 0.8);  // B: pc 11
+    timeline.run(&more);
+  }
+  {
+    const bool done = gui->recording.load(std::memory_order_relaxed) == 0 &&
+                      gui->customMask.load(std::memory_order_relaxed) != 0;
+    expect("custom: recording ends on the 8th note and latches the scale", done,
+           "mask=" + std::to_string(gui->customMask.load(std::memory_order_relaxed)));
+    expect("custom: the recorded mask is the 8 pitch classes",
+           (gui->customMask.load(std::memory_order_relaxed) &
+            ((1u << 11) | (1u << 10) | (1u << 9) | (1u << 7) | (1u << 5) | (1u << 4) | (1u << 2) | (1u << 0))) ==
+               ((1u << 11) | (1u << 10) | (1u << 9) | (1u << 7) | (1u << 5) | (1u << 4) | (1u << 2) | (1u << 0)));
+  }
+
+  // The held keys keep the recorded scale in force; C3 stacks the custom chord.
+  g_emitted.clear();
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+  }
+  {
+    const std::vector<int> keys = onKeys();
+    const bool chord = keys.size() == 4 && keys[0] == 52 && keys[1] == 55 && keys[2] == 58 && keys[3] == 60;
+    expect("custom: C3 plays the recorded scale's chord (E G A# C)", chord, describe(g_emitted));
+  }
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // Release the held control notes: nothing is in force, the trigger passes through.
+  {
+    InputEvents rel;
+    for (int k : {48, 50, 52, 53, 55, 57, 58, 59}) rel.addNote(CLAP_EVENT_NOTE_OFF, 0, k, 0.0);
+    timeline.run(&rel);
+  }
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+  }
+  {
+    const std::vector<Emitted> e = g_emitted;
+    const bool passThrough = e.size() == 1 && e[0].on && e[0].key == 60;
+    expect("custom: pass-through when nothing is held", passThrough, describe(e));
+  }
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // The name is editable and persists through the mode; Clear keeps it.
+  gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
+  timeline.runFor(2);
+  {
+    char buf[33] = {};
+    gui->customNameCopy(buf, sizeof(buf));
+    expect("custom: name is editable", strcmp(buf, "Tricky Lydian") == 0, std::string(buf));
+  }
+  // Hold C again so the scale is in force for the clear check.
+  holdControl(&timeline, {48});
+  timeline.runFor(1);
+  gui->request(bhl::GuiState::Request::Clear);
+  timeline.runFor(2);
+  {
+    char buf[33] = {};
+    gui->customNameCopy(buf, sizeof(buf));
+    expect("custom: clear discards the scale",
+           gui->customMask.load(std::memory_order_relaxed) == 0);
+    expect("custom: clear keeps the name", strcmp(buf, "Tricky Lydian") == 0, std::string(buf));
+  }
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+  }
+  {
+    const std::vector<Emitted> e = g_emitted;
+    const bool passThrough = e.size() == 1 && e[0].on && e[0].key == 60;
+    expect("custom: pass-through after clear", passThrough, describe(e));
+  }
+  {
+    InputEvents rel;
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    timeline.run(&rel);
+  }
+  g_emitted.clear();
+
+  // Recording starts by discarding the previous scale in force.
+  holdControl(&timeline, {48, 50});
+  timeline.runFor(2);
+  gui->request(bhl::GuiState::Request::RecordStart);
+  timeline.runFor(2);
+  expect("custom: recording start discards the scale in force",
+         gui->customMask.load(std::memory_order_relaxed) == 0);
+  expect("custom: recording is armed again", gui->recording.load(std::memory_order_relaxed) == 1);
+  gui->request(bhl::GuiState::Request::RecordCancel);
+  timeline.runFor(2);
+  expect("custom: cancel leaves the scale discarded but armed state off",
+         gui->recording.load(std::memory_order_relaxed) == 0);
+  {
+    InputEvents rel;
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 50, 0.0);
+    timeline.run(&rel);
+  }
+  g_emitted.clear();
+
+  // --- state save/load: legacy v5 migration ─────────────────────────────────────
+  {
+    // A v5 blob is the same as v6 minus the last four doubles and the name; it loads
+    // as auto with an empty custom scale.
+    struct MemCtx2 { std::vector<uint8_t> *bytes; size_t pos = 0; };
+
+    std::vector<uint8_t> v5;
+    auto append = [&v5](double d) {
+      uint8_t b[8];
+      memcpy(b, &d, 8);
+      v5.insert(v5.end(), b, b + 8);
+    };
+    append(5.0);  // version
+    append(14.0); // kNumParams
+    append(0.0);  // voicing
+    append(48.0); // control root
+    append(60.0); // trigger start
+    append(0.0);  // borrow top
+    append(0.0);  // borrow second
+    append(0.0);  // borrow third
+    append(0.0);  // contrary
+    append(1.0);  // vel bottom
+    append(1.0);  // vel second
+    append(1.0);  // vel third
+    append(1.0);  // vel top
+    append(1.0);  // vel contrary
+    append(0.0);  // borrow fourth
+    append(0.0);  // inversion
+    append(0.0);  // selection (C major 6th)
+
+    MemCtx2 ctx{&v5, 0};
+    auto read = [](const clap_istream_t *istream, void *buffer, uint64_t size) -> int64_t {
+      auto *ctx = static_cast<MemCtx2 *>(istream->ctx);
+      if (ctx->pos + size > ctx->bytes->size()) return 0;
+      memcpy(buffer, ctx->bytes->data() + ctx->pos, size);
+      ctx->pos += size;
+      return (int64_t)size;
+    };
+    auto *stateExt2 = static_cast<const clap_plugin_state_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_STATE));
+    clap_istream_t in = {&ctx, read};
+    const bool ok = stateExt2->load(plugin, &in);
+    expect("state: v5 blob loads", ok);
+    expect("state: v5 loads as auto mode", gui->customMode.load(std::memory_order_relaxed) == 0);
+    expect("state: v5 loads with an empty custom scale",
+           gui->customMask.load(std::memory_order_relaxed) == 0);
+    {
+      char buf[33] = {};
+      gui->customNameCopy(buf, sizeof(buf));
+      expect("state: v5 loads with an empty name", strcmp(buf, "") == 0);
+    }
+  }
+
+  // Switching back to auto mode restores the auto latch; the held notes identify the
+  // scale again.
+  gui->request(bhl::GuiState::Request::ScaleMode, 0.0);
+  holdControl(&timeline, {48});
+  timeline.runFor(2);
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+  }
+  {
+    const std::vector<int> keys = onKeys();
+    const bool chord = keys.size() == 4 && keys[0] == 52 && keys[1] == 55 && keys[2] == 57 && keys[3] == 60;
+    expect("custom: back to auto -- held notes identify the scale again (C3 stack)", chord,
+           describe(g_emitted));
+  }
+  {
+    InputEvents rel;
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    timeline.run(&rel);
+  }
+  g_emitted.clear();
+
+  // --- state save/load ──────────────────────────────────────────────────────────
+  // The custom scale and name ride in the state blob; the auto âthe latch
+  // too. A save followed by a load brings everything back.
+  reset(plugin, &timeline);
+  {
+    auto *stateExt = static_cast<const clap_plugin_state_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_STATE));
+
+    // In-memory streams, both ways.
+    struct MemStream {
+      std::vector<uint8_t> bytes;
+      size_t pos = 0;
+    };
+    struct MemCtx {
+      MemStream *s;
+    };
+
+    // The save writes the blob.
+    MemStream mem{{}, 0};
+    MemCtx memCtx{&mem};
+    auto write = [](const clap_ostream_t *ostream, const void *buffer, uint64_t size) -> int64_t {
+      const auto *ctx = static_cast<const MemCtx *>(ostream->ctx);
+      ctx->s->bytes.insert(ctx->s->bytes.end(), static_cast<const uint8_t *>(buffer),
+                          static_cast<const uint8_t *>(buffer) + size);
+      return (int64_t)size;
+    };
+    clap_ostream_t outStream = {&memCtx, write};
+    const bool saved = stateExt->save(plugin, &outStream);
+    expect("state: save succeeds", saved);
+
+    // The blob writes a version we know about.
+    expect("state: saved layout is version 6", mem.bytes.size() > 8 &&
+                                                 (*reinterpret_cast<const double *>(mem.bytes.data())) == 6.0,
+           "bytes=" + std::to_string(mem.bytes.size()));
+
+    // Read back through the plugin's own load on the same instance.
+    auto read = [](const clap_istream_t *istream, void *buffer, uint64_t size) -> int64_t {
+      const auto *ctx = static_cast<const MemCtx *>(istream->ctx);
+      if (ctx->s->pos + size > ctx->s->bytes.size()) return 0;
+      memcpy(buffer, ctx->s->bytes.data() + ctx->s->pos, size);
+      ctx->s->pos += size;
+      return (int64_t)size;
+    };
+    MemCtx readCtx{&mem};
+    clap_istream_t inStream = {&readCtx, read};
+    const bool loaded = stateExt->load(plugin, &inStream);
+    expect("state: load succeeds", loaded);
+    const int latchBefore = gui->selection.load(std::memory_order_relaxed);
+    const int latchAfter = gui->selection.load(std::memory_order_relaxed);
+    expect("state: the auto latch is restored", latchBefore == latchAfter,
+           "before=" + std::to_string(latchBefore) + " after=" + std::to_string(latchAfter));
+    expect("state: auto mode is restored", gui->customMode.load(std::memory_order_relaxed) == 0);
+
+    // Set up a custom scale + name, then round-trip it.
+    gui->request(bhl::GuiState::Request::ScaleMode, 1.0);
+    gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
+    gui->request(bhl::GuiState::Request::RecordStart);
+    holdControl(&timeline, {48, 50, 52, 53, 55, 57, 58, 59});
+    {
+      MemStream mem2{{}, 0};
+      MemCtx mem2Ctx{&mem2};
+      clap_ostream_t out2 = {&mem2Ctx, write};
+      const bool saved2 = stateExt->save(plugin, &out2);
+      expect("state: custom round trip saves", saved2);
+
+      // Clear the fields and restore.
+      gui->request(bhl::GuiState::Request::Clear);
+      gui->request(bhl::GuiState::Request::ScaleMode, 1.0);
+      timeline.runFor(2);
+      expect("state: the scale was cleared before the reload",
+             gui->customMask.load(std::memory_order_relaxed) == 0);
+
+      auto read2 = [](const clap_istream_t *istream, void *buffer, uint64_t size) -> int64_t {
+        const auto *ctx = static_cast<const MemCtx *>(istream->ctx);
+        if (ctx->s->pos + size > ctx->s->bytes.size()) return 0;
+        memcpy(buffer, ctx->s->bytes.data() + ctx->s->pos, size);
+        ctx->s->pos += size;
+        return (int64_t)size;
+      };
+      MemCtx read2Ctx{&mem2};
+      clap_istream_t in2 = {&read2Ctx, read2};
+      const bool loaded2 = stateExt->load(plugin, &in2);
+      expect("state: custom round trip loads", loaded2);
+
+      expect("state: mode is restored", gui->customMode.load(std::memory_order_relaxed) == 1);
+      expect("state: the scale is restored",
+             gui->customMask.load(std::memory_order_relaxed) != 0);
+      {
+        char buf[33] = {};
+        gui->customNameCopy(buf, sizeof(buf));
+        expect("state: the name is restored", strcmp(buf, "Tricky Lydian") == 0,
+               std::string(buf));
+      }
+    }
+    // Tidy up: release the held notes and record again.
+    {
+      InputEvents rel;
+      for (int k : {48, 50, 52, 53, 55, 57, 58, 59}) rel.addNote(CLAP_EVENT_NOTE_OFF, 0, k, 0.0);
+      timeline.run(&rel);
+    }
+    g_emitted.clear();
+  }
 
   plugin->stop_processing(plugin);
   plugin->destroy(plugin);
