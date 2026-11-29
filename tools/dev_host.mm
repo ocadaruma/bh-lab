@@ -97,6 +97,63 @@ void printEmitted()
 }
 @end
 
+// NSText implements the NSTextInputClient methods (insertText:, doCommandBySelector:,
+// ...) informally, so the public header does not list them. Declaring the conformance
+// lets the field editor below call them on super without a compiler warning.
+@interface NSText (DevHostFieldEditor) <NSTextInputClient>
+@end
+
+// The window's field editor, customized so it does not swallow key-equivalent
+// events that produce no text action. While a text field is being edited, modified
+// keys arrive at the field editor via performKeyEquivalent:, and the text input
+// context claims them even when they do nothing for text -- which is why OS
+// shortcuts like Ctrl+Cmd+Q (lock screen) stop working the moment the custom-scale
+// name field is focused (macOS 14+). Claiming only events that produced a text
+// action lets the rest fall through to the OS. The same fix Flutter made in its
+// macOS text input plugin (flutter/engine#34250; see also geany-osx#49).
+@interface DevHostFieldEditor : NSText
+@end
+
+@implementation DevHostFieldEditor
+{
+  BOOL _producedOutput;
+}
+- (BOOL)performKeyEquivalent:(NSEvent *)event
+{
+  _producedOutput = NO;
+  const BOOL handled = [super performKeyEquivalent:event];
+  return handled && _producedOutput;
+}
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange
+{
+  _producedOutput = YES;
+  [super insertText:string replacementRange:replacementRange];
+}
+- (void)doCommandBySelector:(SEL)selector
+{
+  // The text input context reports unhandled key equivalents as noop:.
+  if (selector != NSSelectorFromString(@"noop:")) _producedOutput = YES;
+  [super doCommandBySelector:selector];
+}
+@end
+
+@interface DevHostWindow : NSWindow
+@end
+
+@implementation DevHostWindow
+- (NSText *)fieldEditorForObject:(id)object
+{
+  (void)object;
+  static DevHostFieldEditor *editor = nil;
+  if (!editor)
+  {
+    editor = [[DevHostFieldEditor alloc] init];
+    [editor retain];
+  }
+  return editor;
+}
+@end
+
 int main(int argc, const char **)
 {
   @autoreleasepool
@@ -111,11 +168,11 @@ int main(int argc, const char **)
     uint32_t width = 0, height = 0;
     guiPreferredSize(state, &width, &height);
 
-    NSWindow *window =
-        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
-                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
-                                    backing:NSBackingStoreBuffered
-                                    defer:NO];
+    DevHostWindow *window =
+        [[DevHostWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
+                                           styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                           backing:NSBackingStoreBuffered
+                                           defer:NO];
     [window setTitle:@"bh-lab dev host"];
     [window setDelegate:[[DevHostDelegate alloc] init]];
 
@@ -136,6 +193,9 @@ int main(int argc, const char **)
     __block bhl_test::Timeline timeline(plugin);
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp
                                           handler:^NSEvent *(NSEvent *event) {
+      // While the custom-scale name field is being edited, every key belongs to the
+      // field (and to the OS): pass it through instead of driving the MIDI input.
+      if (state->nameFieldEditing.load(std::memory_order_relaxed) != 0) return event;
       NSString *chars = event.charactersIgnoringModifiers;
       const unichar c = (chars.length == 1) ? [chars characterAtIndex:0] : 0;
       if (event.type == NSEventTypeKeyDown && c == 27)
