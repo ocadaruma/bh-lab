@@ -7,7 +7,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <cstring>
 
 namespace bhl
 {
@@ -33,23 +32,11 @@ struct GuiState
 
   // Custom-scale state. The recorded scale is a 12-bit mask of the recorded pitch
   // classes (8 bits set exactly once 8 notes are recorded; 0 means nothing is
-  // recorded or the previous scale was discarded). The name travels through the
-  // plugin's state blob; it is mirrored here so the view can show it.
+  // recorded or the previous scale was discarded).
   std::atomic<int> customMode = {0};  // 0 = auto (held notes identify the scale), 1 = custom
   std::atomic<int> recording = {0};
   std::atomic<uint16_t> recordMask = {0};   // distinct pitch classes collected while recording
   std::atomic<uint16_t> customMask = {0};
-  // The name, double-buffered so a reader and a writer never touch the same buffer:
-  // the writer fills the back buffer, then flips `customNameIndex`; readers copy
-  // from whichever buffer the index points at. A torn (old len, new index) pair is
-  // harmless: the copy is NUL-terminated by the writer.
-  char customNameBuf[2][33] = {};
-  std::atomic<uint8_t> customNameIndex = {0};
-  std::atomic<uint32_t> customNameLen = {0};
-  // The name field is being edited (the view sets this from the begin/end-editing
-  // notifications); the view's key monitor reads it to decide whether to swallow
-  // Escape/Tab/Return.
-  std::atomic<int> nameFieldEditing = {0};
   // The note-velocity percentages (0..2) relative to the trigger note's velocity,
   // for the four chord notes (low to high) and the contrary note.
   std::atomic<double> velBottom = {1};
@@ -81,15 +68,13 @@ struct GuiState
     ScaleMode,
     RecordStart,
     RecordCancel,
-    Clear,
-    Name
+    Clear
   };
 
   struct PendingRequest
   {
     Request what = Request::Voicing;
     double value = 0;
-    char name[33] = {};  // Set for Request::Name; ignored otherwise.
   };
 
   static constexpr int kRequestCapacity = 64;
@@ -110,7 +95,7 @@ struct GuiState
     // a slot that has already been published.
     if (write - read >= static_cast<uint32_t>(kRequestCapacity)) return;
 
-    requests[write % kRequestCapacity] = {what, value, {}};
+    requests[write % kRequestCapacity] = {what, value};
     requestWrite.store(write + 1, std::memory_order_release);
 
     // Mirror it locally so the view updates on the click rather than a block later.
@@ -136,9 +121,6 @@ struct GuiState
         customMask.store(0, std::memory_order_relaxed);
         recording.store(0, std::memory_order_relaxed);
         recordMask.store(0, std::memory_order_relaxed);
-        break;
-      case Request::Name:
-        // The view owns the field; the plugin echoes it back via publishToGui.
         break;
       case Request::Voicing:
         voicing.store(static_cast<int>(value), std::memory_order_relaxed);
@@ -185,44 +167,6 @@ struct GuiState
     }
 
     if (requestFlush) requestFlush(requestFlushContext);
-  }
-
-  // The name payload: for Request::Name. The plugin stores it and echoes it back
-  // via publishToGui.
-  void request(Request what, const char *name)
-  {
-    if (!name) return;
-    const uint32_t write = requestWrite.load(std::memory_order_relaxed);
-    const uint32_t read = requestRead.load(std::memory_order_acquire);
-    if (write - read >= static_cast<uint32_t>(kRequestCapacity)) return;
-    PendingRequest pending = {what, 0.0, {}};
-    const int n = static_cast<int>(strnlen(name, 32));
-    // An empty name is a real request: it clears the stored name.
-    memcpy(pending.name, name, n);
-    requests[write % kRequestCapacity] = pending;
-    requestWrite.store(write + 1, std::memory_order_release);
-    if (requestFlush) requestFlush(requestFlushContext);
-  }
-
-  // Stores the name into the mirror (the plugin does this on Record/Clear/Name).
-  void setCustomName(const char *name)
-  {
-    const int n = static_cast<int>(strnlen(name, 32));
-    const int back = static_cast<int>(customNameIndex.load(std::memory_order_relaxed)) ^ 1;
-    memcpy(customNameBuf[back], name, n);
-    customNameBuf[back][n] = 0;
-    customNameLen.store(n, std::memory_order_release);
-    customNameIndex.store(static_cast<uint8_t>(back), std::memory_order_release);
-  }
-
-  // Copies the name out of the mirror (the plugin reads this on each publish).
-  void customNameCopy(char *out, size_t cap) const
-  {
-    const uint32_t n = customNameLen.load(std::memory_order_acquire);
-    const int index = customNameIndex.load(std::memory_order_acquire);
-    const size_t copy = n < cap ? n : cap;
-    memcpy(out, customNameBuf[index], copy);
-    if (cap > 0) out[copy] = 0;
   }
 
   bool popRequest(PendingRequest *out)

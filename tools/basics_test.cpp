@@ -1845,36 +1845,14 @@ int main()
   }
   g_emitted.clear();
 
-  // The name is editable and persists through the mode; Clear keeps it.
-  gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
-  timeline.runFor(2);
-  {
-    char buf[33] = {};
-    gui->customNameCopy(buf, sizeof(buf));
-    expect("custom: name is editable", strcmp(buf, "Tricky Lydian") == 0, std::string(buf));
-  }
-  // An empty name request clears the stored name (the field sends it on full edit-out).
-  gui->request(bhl::GuiState::Request::Name, "");
-  timeline.runFor(2);
-  {
-    char buf[33] = {};
-    gui->customNameCopy(buf, sizeof(buf));
-    expect("custom: an empty name request clears the stored name", strcmp(buf, "") == 0,
-           std::string(buf));
-  }
-  gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
-  timeline.runFor(2);
   // Hold C again so the scale is in force for the clear check.
   holdControl(&timeline, {48});
   timeline.runFor(1);
   gui->request(bhl::GuiState::Request::Clear);
   timeline.runFor(2);
   {
-    char buf[33] = {};
-    gui->customNameCopy(buf, sizeof(buf));
     expect("custom: clear discards the scale",
            gui->customMask.load(std::memory_order_relaxed) == 0);
-    expect("custom: clear keeps the name", strcmp(buf, "Tricky Lydian") == 0, std::string(buf));
   }
   {
     InputEvents press;
@@ -1916,8 +1894,8 @@ int main()
 
   // --- state save/load: legacy v5 migration ─────────────────────────────────────
   {
-    // A v5 blob is the same as v6 minus the last four doubles and the name; it loads
-    // as auto with an empty custom scale.
+    // A v5 blob is the same as v7 minus the last two doubles; it loads as auto with
+    // an empty custom scale.
     struct MemCtx2 { std::vector<uint8_t> *bytes; size_t pos = 0; };
 
     std::vector<uint8_t> v5;
@@ -1960,11 +1938,6 @@ int main()
     expect("state: v5 loads as auto mode", gui->customMode.load(std::memory_order_relaxed) == 0);
     expect("state: v5 loads with an empty custom scale",
            gui->customMask.load(std::memory_order_relaxed) == 0);
-    {
-      char buf[33] = {};
-      gui->customNameCopy(buf, sizeof(buf));
-      expect("state: v5 loads with an empty name", strcmp(buf, "") == 0);
-    }
   }
 
   // Switching back to auto mode restores the auto latch; the held notes identify the
@@ -1992,8 +1965,8 @@ int main()
   g_emitted.clear();
 
   // --- state save/load ──────────────────────────────────────────────────────────
-  // The custom scale and name ride in the state blob; the auto âthe latch
-  // too. A save followed by a load brings everything back.
+  // The custom scale and the auto latch ride in the state blob;
+  // a save followed by a load brings everything back.
   reset(plugin, &timeline);
   {
     auto *stateExt = static_cast<const clap_plugin_state_t *>(
@@ -2022,8 +1995,8 @@ int main()
     expect("state: save succeeds", saved);
 
     // The blob writes a version we know about.
-    expect("state: saved layout is version 6", mem.bytes.size() > 8 &&
-                                                 (*reinterpret_cast<const double *>(mem.bytes.data())) == 6.0,
+    expect("state: saved layout is version 7", mem.bytes.size() > 8 &&
+                                                 (*reinterpret_cast<const double *>(mem.bytes.data())) == 7.0,
            "bytes=" + std::to_string(mem.bytes.size()));
 
     // Read back through the plugin's own load on the same instance.
@@ -2044,9 +2017,8 @@ int main()
            "before=" + std::to_string(latchBefore) + " after=" + std::to_string(latchAfter));
     expect("state: auto mode is restored", gui->customMode.load(std::memory_order_relaxed) == 0);
 
-    // Set up a custom scale + name, then round-trip it.
+    // Set up a custom scale, then round-trip it.
     gui->request(bhl::GuiState::Request::ScaleMode, 1.0);
-    gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
     gui->request(bhl::GuiState::Request::RecordStart);
     holdControl(&timeline, {48, 50, 52, 53, 55, 57, 58, 59});
     {
@@ -2078,12 +2050,6 @@ int main()
       expect("state: mode is restored", gui->customMode.load(std::memory_order_relaxed) == 1);
       expect("state: the scale is restored",
              gui->customMask.load(std::memory_order_relaxed) != 0);
-      {
-        char buf[33] = {};
-        gui->customNameCopy(buf, sizeof(buf));
-        expect("state: the name is restored", strcmp(buf, "Tricky Lydian") == 0,
-               std::string(buf));
-      }
     }
     // Tidy up: release the held notes and record again.
     {

@@ -14,7 +14,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <cstring>
 
 #include "bhl_gui.h"
 #include "chord_engine.h"
@@ -399,8 +398,6 @@ struct Snapshot
   int recording = -1;
   uint16_t recordMask = 0;
   uint16_t customMask = 0;
-  char customName[33] = {};
-  int customNameLen = -1;
   double vel[kVelStepperCount] = {};
 
   bool operator==(const Snapshot &o) const
@@ -420,8 +417,6 @@ struct Snapshot
            recording == o.recording &&
            recordMask == o.recordMask &&
            customMask == o.customMask &&
-           (customNameLen == o.customNameLen &&
-            std::memcmp(customName, o.customName, customNameLen) == 0) &&
            vel[0] == o.vel[0] && vel[1] == o.vel[1] && vel[2] == o.vel[2] &&
            vel[3] == o.vel[3] && vel[4] == o.vel[4];
   }
@@ -451,11 +446,6 @@ Snapshot takeSnapshot(GuiState *state)
   s.recording = state->recording.load(std::memory_order_relaxed);
   s.recordMask = state->recordMask.load(std::memory_order_relaxed);
   s.customMask = state->customMask.load(std::memory_order_relaxed);
-  {
-    state->customNameCopy(s.customName, sizeof(s.customName));
-    s.customNameLen = static_cast<int>(state->customNameLen.load(std::memory_order_acquire));
-    if (s.customNameLen > 32) s.customNameLen = 32;
-  }
   s.vel[0] = state->velBottom.load(std::memory_order_relaxed);
   s.vel[1] = state->velSecond.load(std::memory_order_relaxed);
   s.vel[2] = state->velThird.load(std::memory_order_relaxed);
@@ -470,10 +460,8 @@ Snapshot takeSnapshot(GuiState *state)
 {
   bhl::GuiState *_state;
   NSTimer *_timer;
-  NSTextField *_nameField;
   Snapshot _lastDrawn;
   int _velDragIndex;  // The fader slot being dragged, -1 when none.
-  id _escapeMonitor;  // Local Escape monitor while we are alive (set in init).
   // The zone stepper button being held: its stepper (0 control, 1 trigger), the step
   // direction, and the repeat timer that keeps stepping while the button is down.
   int _zoneStepIndex;
@@ -481,14 +469,9 @@ Snapshot takeSnapshot(GuiState *state)
   NSTimer *_zoneStepTimer;
 }
 - (id)initWithState:(bhl::GuiState *)state;
-- (BOOL)acceptsFirstResponder;
 - (void)stopTimer;
 - (NSString *)customSubline;
 - (void)drawScaleControls;
-- (void)updateNameField;
-- (void)nameFieldChanged:(NSNotification *)note;
-- (void)nameFieldEditingBegan:(NSNotification *)note;
-- (void)nameFieldEditingEnded:(NSNotification *)note;
 - (NSRect)modeSwitchRect:(int)index;
 - (NSRect)recordButtonRect;
 - (NSRect)clearButtonRect;
@@ -518,68 +501,8 @@ Snapshot takeSnapshot(GuiState *state)
   if (!self) return nil;
 
   _state = state;
-  _escapeMonitor = nil;
   _lastDrawn = Snapshot();
   _velDragIndex = -1;
-  _nameField = [[NSTextField alloc] initWithFrame:NSMakeRect(kPad, 12, 460, 28)];
-  // The headline line's placeholder: the custom scale's name, editable in custom mode.
-  [_nameField setBordered:NO];
-  [_nameField setBezeled:NO];
-  [_nameField setBackgroundColor:[NSColor clearColor]];
-  [_nameField setDrawsBackground:NO];
-  [_nameField setEditable:YES];
-  [_nameField setSelectable:YES];
-  [_nameField setPlaceholderString:@"Custom scale"];
-  [_nameField setFont:[NSFont monospacedSystemFontOfSize:20 weight:NSFontWeightSemibold]];
-  [_nameField setTextColor:gray(0.96)];
-  [_nameField setAlignment:NSTextAlignmentLeft];
-  [_nameField setHidden:YES];
-  [self addSubview:_nameField];
-  [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(nameFieldChanged:)
-                                                 name:NSControlTextDidChangeNotification
-                                               object:_nameField];
-  [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(nameFieldEditingBegan:)
-                                                 name:NSControlTextDidBeginEditingNotification
-                                               object:_nameField];
-  [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(nameFieldEditingEnded:)
-                                                 name:NSControlTextDidEndEditingNotification
-                                               object:_nameField];
-  // Escape cancels a recording in progress; Escape/Tab/Return leave the name field
-  // behind while it is being edited. The view does not own focus, so a local key
-  // monitor is the route. Only Escape/Tab/Return are ever swallowed, and only while
-  // one of the two plugin-owned states is active -- keys aimed at the rest of the
-  // host app pass through untouched.
-  // NB: do not capture self or the field in this block -- the monitor is removed in
-  // dealloc, and capturing them would keep the view alive past its lifetime. The
-  // editing state the block needs rides in the GuiState mirror instead.
-  bhl::GuiState *escapeState = _state;
-  _escapeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
-                                                                    handler:^NSEvent *(NSEvent *ev) {
-    const int keyCode = [ev keyCode];  // 53 Escape, 48 Tab, 36 Return
-    // Only ever act on the bare keys: any modified combination (Cmd+Tab, Ctrl+Return,
-    // ...) is a shortcut that must keep working in the host app and the OS.
-    if ([ev modifierFlags] &
-        (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl |
-         NSEventModifierFlagCommand))
-      return ev;
-    if (keyCode != 53 && keyCode != 48 && keyCode != 36) return ev;
-    if (escapeState->nameFieldEditing.load(std::memory_order_relaxed) != 0)
-    {
-      [[NSApp keyWindow] makeFirstResponder:nil];
-      return nil;  // Swallow the key event.
-    }
-    if (keyCode == 53 &&
-        escapeState->recording.load(std::memory_order_relaxed) != 0)
-    {
-      escapeState->request(GuiState::Request::RecordCancel);
-      [[NSApp keyWindow] makeFirstResponder:nil];
-      return nil;  // Swallow the key event.
-    }
-    return ev;
-  }];
   _timer = [[NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0
                                              target:self
                                            selector:@selector(tick:)
@@ -590,24 +513,6 @@ Snapshot takeSnapshot(GuiState *state)
 
 - (void)dealloc
 {
-  if (_escapeMonitor != nil)
-  {
-    [NSEvent removeMonitor:_escapeMonitor];
-    _escapeMonitor = nil;
-  }
-  if (_nameField)
-  {
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                       name:NSControlTextDidChangeNotification
-                                                     object:_nameField];
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                       name:NSControlTextDidBeginEditingNotification
-                                                     object:_nameField];
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-                                                       name:NSControlTextDidEndEditingNotification
-                                                     object:_nameField];
-    [_nameField release];
-  }
   [self stopTimer];
   [self stopZoneRepeat];
   [super dealloc];
@@ -702,42 +607,6 @@ Snapshot takeSnapshot(GuiState *state)
   }
 }
 
-// Keeps the editable name field in step with the plugin's mirror, but never clobbers
-// the user's typing mid-edit.
-- (void)updateNameField
-{
-  const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
-  [_nameField setHidden:!custom];
-  if (!custom) return;
-  // Never clobber the text while the user is editing the field (the first responder
-  // while editing is the window's field editor, so the editing flag is the test).
-  if (_state->nameFieldEditing.load(std::memory_order_relaxed) != 0) return;
-  char buf[33] = {};
-  _state->customNameCopy(buf, sizeof(buf));
-  NSString *want = [NSString stringWithUTF8String:buf];
-  if (![want isEqualToString:[_nameField stringValue]])
-    [_nameField setStringValue:want];
-}
-
-- (void)nameFieldChanged:(NSNotification *)note
-{
-  (void)note;
-  if (_state->customMode.load(std::memory_order_relaxed) == 0) return;
-  _state->request(GuiState::Request::Name, [[_nameField stringValue] UTF8String]);
-}
-
-- (void)nameFieldEditingBegan:(NSNotification *)note
-{
-  (void)note;
-  _state->nameFieldEditing.store(1, std::memory_order_relaxed);
-}
-
-- (void)nameFieldEditingEnded:(NSNotification *)note
-{
-  (void)note;
-  _state->nameFieldEditing.store(0, std::memory_order_relaxed);
-}
-
 - (void)stopTimer
 {
   if (_timer)
@@ -759,14 +628,7 @@ Snapshot takeSnapshot(GuiState *state)
   (void)timer;
 
   const Snapshot snapshot = takeSnapshot(_state);
-  if (snapshot == _lastDrawn)
-  {
-    // Nothing drawn-side changed; still sync the name field (a field out of date with
-    // the mirror should not linger).
-    [self updateNameField];
-    return;
-  }
-  [self updateNameField];
+  if (snapshot == _lastDrawn) return;
   [self setNeedsDisplay:YES];
 }
 
@@ -1046,7 +908,6 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
 {
   (void)dirty;
   _lastDrawn = takeSnapshot(_state);
-  [self updateNameField];
 
   const int rootKey = _lastDrawn.rootKey;
   const bool custom = _lastDrawn.customMode != 0;
@@ -1065,23 +926,17 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   // Header: the scale currently in force, and whether a chord is being played.
   const bool holding = (_lastDrawn.chord[0] || _lastDrawn.chord[1]) && rootKey >= 0;
 
-  if (custom)
-  {
-    // The custom scale's name is editable in the name field (a subview); the headline
-    // line stays quiet behind it.
-  }
-  else
-  {
-    NSString *headline =
-        anyHeld
-            ? (sel.family == ScaleFamily::DimComb
-                   ? [[NSString stringWithUTF8String:dimCombPairName(sel.keyPc)] stringByAppendingString:@" combination"]
-                   : [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
-                                      [NSString stringWithUTF8String:scaleFamilyName(sel.family)]])
-            : @"";
-    drawText(headline, NSMakeRect(kPad, 14, 420, 26), 20, holding ? gray(0.96) : gray(0.62),
-             NSTextAlignmentLeft, NSFontWeightSemibold);
-  }
+  NSString *headline =
+      custom
+          ? @"Custom scale"
+          : (anyHeld
+                 ? (sel.family == ScaleFamily::DimComb
+                        ? [[NSString stringWithUTF8String:dimCombPairName(sel.keyPc)] stringByAppendingString:@" combination"]
+                        : [NSString stringWithFormat:@"%@ %@", pitchName(sel.keyPc),
+                                           [NSString stringWithUTF8String:scaleFamilyName(sel.family)]])
+                 : @"");
+  drawText(headline, NSMakeRect(kPad, 14, 420, 26), 20, holding ? gray(0.96) : gray(0.62),
+           NSTextAlignmentLeft, NSFontWeightSemibold);
 
   NSString *subline;
   if (custom)
@@ -1233,23 +1088,12 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   return 0;
 }
 
-- (BOOL)acceptsFirstResponder
-{
-  return YES;
-}
-
 - (void)mouseDown:(NSEvent *)event
 {
   const NSPoint p = [self convertPoint:[event locationInWindow] fromView:nil];
   const CGFloat viewWidth = [self bounds].size.width;
 
-  // While custom mode is active, clicks on the name field are the text's business.
   const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
-  if (custom && NSPointInRect(p, [_nameField frame])) return;
-
-  // Any other click gives the name field up: the window's first responder becomes
-  // this view, so the field is no longer where keyboard input lands.
-  [[NSApp keyWindow] makeFirstResponder:self];
 
   // The scale controls: the mode switch, record, and clear.
   if (NSPointInRect(p, [self modeSwitchRect:0]))

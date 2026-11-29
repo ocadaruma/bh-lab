@@ -32,13 +32,12 @@ int main(int argc, const char **argv)
 
     if (strcmp(mode, "custom") == 0 || strcmp(mode, "recording") == 0)
     {
-      // Custom mode: a recorded scale (C D E F G G# B, a Lydian-ish scale) with the
-      // name set, held control notes to keep the scale in force.
+      // Custom mode: a recorded scale (C D E F G G# B, a Lydian-ish scale) with
+      // held control notes to keep the scale in force.
       const uint16_t mask = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) |
                             (1u << 7) | (1u << 8) | (1u << 11);  // C D D# E F G G# B
       state.customMode.store(1);
       state.customMask.store(mask);
-      state.setCustomName("Lydian-ish");
       if (strcmp(mode, "recording") == 0)
       {
         state.recording.store(1);

@@ -244,7 +244,7 @@ struct Bhl
   std::atomic<int> selection = {0};  // C major 6th diminished until identified otherwise.
   // Custom-scale state. customMode == 1 fixes the scale to a recorded 8-note scale
   // (the latched scale is the custom one, not the held-note-derived one); a zero
-  // customMask means nothing is recorded yet. The name travels in the GuiState mirror.
+  // customMask means nothing is recorded yet.
   std::atomic<int> customMode = {0};
   std::atomic<uint16_t> customMask = {0};
   std::atomic<int> recording = {0};
@@ -413,9 +413,9 @@ bool scaleInForce(Bhl *rc)
   return true;
 }
 
-// Arms recording. The scale in force is discarded as soon as a new record starts
-// (the name stays); recording proceeds on the next distinct pitch-class presses in
-// the control zone. Not a no-op in auto mode.
+// Arms recording. The scale in force is discarded as soon as a new record starts;
+// recording proceeds on the next distinct pitch-class presses in the control zone.
+// Not a no-op in auto mode.
 void startRecording(Bhl *rc)
 {
   if (rc->customMode.load(std::memory_order_relaxed) == 0) return;
@@ -443,7 +443,7 @@ void finishRecording(Bhl *rc)
   bhlLog("custom: recorded scale mask=%04x", mask);
 }
 
-// The notes are discarded; the name stays.
+// The scale is discarded.
 void clearCustomScale(Bhl *rc)
 {
   rc->customMask.store(0, std::memory_order_relaxed);
@@ -641,10 +641,6 @@ void drainGuiRequests(Bhl *rc, const clap_output_events_t *out, uint32_t time)
         break;
       case GuiState::Request::Clear:
         clearCustomScale(rc);
-        stateTouched = true;
-        break;
-      case GuiState::Request::Name:
-        rc->gui.setCustomName(request.name);
         stateTouched = true;
         break;
       default:
@@ -1632,7 +1628,7 @@ const clap_plugin_audio_ports_t kAudioPortsExtension = {audioPortsCount, audioPo
 // clap_plugin_state
 // ---------------------------------------------------------------------------
 
-constexpr uint32_t kStateVersion = 6;
+constexpr uint32_t kStateVersion = 7;
 
 // Read all `bytes` bytes from the stream or fail.
 static bool readAll(const clap_istream_t *stream, void *dst, uint64_t bytes)
@@ -1664,10 +1660,11 @@ static bool writeAll(const clap_ostream_t *stream, const void *src, uint64_t byt
   return true;
 }
 
-// Layout v6: version, kNumParams, params, selection (auto), customMode, customMask,
-// nameLen, then 33 bytes of name (NUL-padded). V5 is the same minus the three custom
-// doubles and the name; it loads as auto with an empty custom scale.
-constexpr int kStateDoubles = 2 + kNumParams + 4;  // 2 header + params + selection + 3 custom fields
+// Layout v7: version, kNumParams, params, selection (auto), customMode, customMask.
+// V6 carried a custom scale name after the mask, which lived in this blob and no
+// longer does; v6 files still load, with the name bytes discarded. V5 is the same
+// minus the custom doubles; it loads as auto with an empty custom scale.
+constexpr int kStateDoubles = 2 + kNumParams + 3;  // 2 header + params + selection + 2 custom fields
 
 bool CLAP_ABI stateSave(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
@@ -1680,16 +1677,11 @@ bool CLAP_ABI stateSave(const clap_plugin_t *plugin, const clap_ostream_t *strea
   blob[2 + kNumParams] = rc->selection.load(std::memory_order_relaxed);
   blob[3 + kNumParams] = rc->customMode.load(std::memory_order_relaxed);
   blob[4 + kNumParams] = rc->customMask.load(std::memory_order_relaxed);
-  char name[33] = {};
-  rc->gui.customNameCopy(name, 33);
-  const int nameLen = static_cast<int>(strnlen(name, 32));
-  blob[5 + kNumParams] = nameLen;
-  bhlLog("stateSave v=%u size=%zu params=[%.1f %.1f %.1f] sel=%d mode=%d mask=%04x name=%d",
+  bhlLog("stateSave v=%u size=%zu params=[%.1f %.1f %.1f] sel=%d mode=%d mask=%04x",
          kStateVersion, sizeof(blob), blob[2], blob[3], blob[4], (int)blob[2 + kNumParams],
-         (int)blob[3 + kNumParams], (int)blob[4 + kNumParams], nameLen);
+         (int)blob[3 + kNumParams], (int)blob[4 + kNumParams]);
 
-  if (!writeAll(stream, blob, sizeof(blob))) return false;
-  return writeAll(stream, name, 33);
+  return writeAll(stream, blob, sizeof(blob));
 }
 
 bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *stream)
@@ -1699,30 +1691,31 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
   double header[2] = {0, 0};
   if (!readAll(stream, header, sizeof(header))) return false;
   const int version = static_cast<int>(std::lround(header[0]));
-  if (version != 5 && version != 6) return false;
+  if (version != 5 && version != 6 && version != 7) return false;
   if (std::lround(header[1]) != kNumParams) return false;
 
-  // The tail carries params, the auto selection, and (v6) custom mode/mask/nameLen.
+  // The tail carries params, the auto selection, and (v6/v7) custom mode/mask.
+  // V6 additionally carries the long-gone nameLen double after the mask.
   double tail[kNumParams + 4] = {};
   for (int i = 0; i < kNumParams; ++i)
     tail[i] = rc->paramValue(static_cast<ParamId>(i));
   tail[kNumParams] = rc->selection.load(std::memory_order_relaxed);
 
+  const bool hasCustom = version >= 6;
   const uint64_t tailBytes =
       (version == 6 ? (static_cast<uint64_t>(kNumParams) + 4) * sizeof(double)
-                    : (static_cast<uint64_t>(kNumParams) + 1) * sizeof(double));
+                    : (version == 7 ? (static_cast<uint64_t>(kNumParams) + 3) * sizeof(double)
+                                    : (static_cast<uint64_t>(kNumParams) + 1) * sizeof(double)));
   if (!readAll(stream, tail, tailBytes)) return false;
 
   // Validate everything before touching the plugin state: a rejected load must leave
   // the current values in place, not a half-migrated mix.
   int mode = 0;
   int mask = 0;
-  int nameLen = 0;
-  if (version == 6)
+  if (version == 7)
   {
     mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
     mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
-    nameLen = static_cast<int>(std::lround(tail[kNumParams + 3]));
     if (mode != 0 && mode != 1) return false;
     if (mask < 0 || mask > 0xfff) return false;
     if (mask != 0)
@@ -1731,11 +1724,24 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
       for (int pc = 0; pc < 12; ++pc) bits += (mask >> pc) & 1u;
       if (bits != kScaleNoteCount) return false;  // Not a valid recorded scale.
     }
-    if (nameLen < 0 || nameLen > 32) return false;
   }
-
-  char name[33] = {};
-  if (version == 6 && !readAll(stream, name, 33)) return false;
+  else if (version == 6)
+  {
+    // V6 carried the (long-gone) scale name after the mask: the bytes exist, so read
+    // and discard them to keep the stream aligned, and skip the name on load.
+    mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
+    mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
+    if (mode != 0 && mode != 1) return false;
+    if (mask < 0 || mask > 0xfff) return false;
+    if (mask != 0)
+    {
+      int bits = 0;
+      for (int pc = 0; pc < 12; ++pc) bits += (mask >> pc) & 1u;
+      if (bits != kScaleNoteCount) return false;  // Not a valid recorded scale.
+    }
+    char nameBytes[33];
+    if (!readAll(stream, nameBytes, sizeof(nameBytes))) return false;
+  }
 
   for (int i = 0; i < kNumParams; ++i)
     rc->params[i].store(sanitizeParam(i, tail[i]), std::memory_order_relaxed);
@@ -1745,17 +1751,15 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
 
   // The custom scale is restored wholesale: version 5 predates it, so it loads as
   // auto with an empty custom scale.
-  if (version == 6)
+  if (hasCustom)
   {
     rc->customMode.store(mode, std::memory_order_relaxed);
     rc->customMask.store(static_cast<uint16_t>(mask), std::memory_order_relaxed);
-    rc->gui.setCustomName(name);
   }
   else
   {
     rc->customMode.store(0, std::memory_order_relaxed);
     rc->customMask.store(0, std::memory_order_relaxed);
-    rc->gui.setCustomName("");
   }
   rc->recording.store(0, std::memory_order_relaxed);
   rc->recordMask.store(0, std::memory_order_relaxed);

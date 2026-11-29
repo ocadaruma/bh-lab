@@ -16,7 +16,7 @@ the 8th press latches the scale. The recorded scale is remembered with the proje
   - Ambiguous notes prefer `6dim > m6dim > 7dim > 7♭5dim`.
   - Nothing held → pass-through (keys sound untouched).
 - **Custom mode** — the control octave is where an armed record listens, and the gate for the recorded scale.
-  - Record button → press 8 distinct notes in the control zone (pressing an already-recorded class is ignored); the 8th press latches the scale. The name and scale persist with the project.
+  - Record button → press 8 distinct notes in the control zone (pressing an already-recorded class is ignored); the 8th press latches the scale. The scale persists with the project.
   - Nothing held → pass-through, same rule as auto mode.
 - **Trigger zone** — keys at and above the trigger zone start the scale's stacked chord with the pressed note on top.
   - Example: C major 6th, press E4 → G3 A3 C4 E4.
