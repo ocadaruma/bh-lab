@@ -1665,9 +1665,9 @@ static bool writeAll(const clap_ostream_t *stream, const void *src, uint64_t byt
 }
 
 // Layout v6: version, kNumParams, params, selection (auto), customMode, customMask,
-// nameLen, then 33 bytes of name (NUL-padded). V5 is the same minus the last four
+// nameLen, then 33 bytes of name (NUL-padded). V5 is the same minus the three custom
 // doubles and the name; it loads as auto with an empty custom scale.
-constexpr int kStateDoubles = 2 + kNumParams + 3 + 1;  // 2 header + params + selection + 3 custom
+constexpr int kStateDoubles = 2 + kNumParams + 4;  // 2 header + params + selection + 3 custom fields
 
 bool CLAP_ABI stateSave(const clap_plugin_t *plugin, const clap_ostream_t *stream)
 {
@@ -1713,17 +1713,29 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
                     : (static_cast<uint64_t>(kNumParams) + 1) * sizeof(double));
   if (!readAll(stream, tail, tailBytes)) return false;
 
+  // Validate everything before touching the plugin state: a rejected load must leave
+  // the current values in place, not a half-migrated mix.
+  int mode = 0;
+  int mask = 0;
+  int nameLen = 0;
   if (version == 6)
   {
-    char name[33] = {};
-    if (!readAll(stream, name, 33)) return false;
-    const int nameLen = static_cast<int>(std::lround(tail[kNumParams + 3]));
-    int clamped = nameLen <= 32 ? nameLen : 32;
-    if (clamped < 0) clamped = 0;
-    char buf[33] = {};
-    memcpy(buf, name, clamped);
-    rc->gui.setCustomName(buf);
+    mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
+    mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
+    nameLen = static_cast<int>(std::lround(tail[kNumParams + 3]));
+    if (mode != 0 && mode != 1) return false;
+    if (mask < 0 || mask > 0xfff) return false;
+    if (mask != 0)
+    {
+      int bits = 0;
+      for (int pc = 0; pc < 12; ++pc) bits += (mask >> pc) & 1u;
+      if (bits != kScaleNoteCount) return false;  // Not a valid recorded scale.
+    }
+    if (nameLen < 0 || nameLen > 32) return false;
   }
+
+  char name[33] = {};
+  if (version == 6 && !readAll(stream, name, 33)) return false;
 
   for (int i = 0; i < kNumParams; ++i)
     rc->params[i].store(sanitizeParam(i, tail[i]), std::memory_order_relaxed);
@@ -1735,18 +1747,9 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
   // auto with an empty custom scale.
   if (version == 6)
   {
-    const int mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
-    if (mode != 0 && mode != 1) return false;
-    const int mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
-    if (mask < 0 || mask > 0xfff) return false;
-    if (mask != 0)
-    {
-      int bits = 0;
-      for (int pc = 0; pc < 12; ++pc) bits += (mask >> pc) & 1u;
-      if (bits != kScaleNoteCount) return false;  // Not a valid recorded scale.
-    }
     rc->customMode.store(mode, std::memory_order_relaxed);
     rc->customMask.store(static_cast<uint16_t>(mask), std::memory_order_relaxed);
+    rc->gui.setCustomName(name);
   }
   else
   {

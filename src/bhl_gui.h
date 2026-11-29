@@ -39,8 +39,17 @@ struct GuiState
   std::atomic<int> recording = {0};
   std::atomic<uint16_t> recordMask = {0};   // distinct pitch classes collected while recording
   std::atomic<uint16_t> customMask = {0};
-  char customName[33] = {};
+  // The name, double-buffered so a reader and a writer never touch the same buffer:
+  // the writer fills the back buffer, then flips `customNameIndex`; readers copy
+  // from whichever buffer the index points at. A torn (old len, new index) pair is
+  // harmless: the copy is NUL-terminated by the writer.
+  char customNameBuf[2][33] = {};
+  std::atomic<uint8_t> customNameIndex = {0};
   std::atomic<uint32_t> customNameLen = {0};
+  // The name field is being edited (the view sets this from the begin/end-editing
+  // notifications); the view's key monitor reads it to decide whether to swallow
+  // Escape/Tab/Return.
+  std::atomic<int> nameFieldEditing = {0};
   // The note-velocity percentages (0..2) relative to the trigger note's velocity,
   // for the four chord notes (low to high) and the contrary note.
   std::atomic<double> velBottom = {1};
@@ -111,9 +120,10 @@ struct GuiState
         customMode.store(static_cast<int>(value), std::memory_order_relaxed);
         break;
       case Request::RecordStart:
-        // Mirror both the armed state and the light-housekeeping: the previous
-        // scale is discarded as soon as a record starts.
-        customMode.store(1, std::memory_order_relaxed);
+        // Mirror the armed state and the light-housekeeping: the previous scale is
+        // discarded as soon as a record starts. The mode itself is not mirrored here --
+        // startRecording is a no-op in auto mode, and claiming Custom locally would
+        // lie if this very request got dropped (full queue).
         recording.store(1, std::memory_order_relaxed);
         recordMask.store(0, std::memory_order_relaxed);
         customMask.store(0, std::memory_order_relaxed);
@@ -187,7 +197,7 @@ struct GuiState
     if (write - read >= static_cast<uint32_t>(kRequestCapacity)) return;
     PendingRequest pending = {what, 0.0, {}};
     const int n = static_cast<int>(strnlen(name, 32));
-    if (n == 0) return;
+    // An empty name is a real request: it clears the stored name.
     memcpy(pending.name, name, n);
     requests[write % kRequestCapacity] = pending;
     requestWrite.store(write + 1, std::memory_order_release);
@@ -198,17 +208,20 @@ struct GuiState
   void setCustomName(const char *name)
   {
     const int n = static_cast<int>(strnlen(name, 32));
-    memcpy(customName, name, n);
-    customName[n] = 0;
+    const int back = static_cast<int>(customNameIndex.load(std::memory_order_relaxed)) ^ 1;
+    memcpy(customNameBuf[back], name, n);
+    customNameBuf[back][n] = 0;
     customNameLen.store(n, std::memory_order_release);
+    customNameIndex.store(static_cast<uint8_t>(back), std::memory_order_release);
   }
 
   // Copies the name out of the mirror (the plugin reads this on each publish).
   void customNameCopy(char *out, size_t cap) const
   {
     const uint32_t n = customNameLen.load(std::memory_order_acquire);
+    const int index = customNameIndex.load(std::memory_order_acquire);
     const size_t copy = n < cap ? n : cap;
-    memcpy(out, customName, copy);
+    memcpy(out, customNameBuf[index], copy);
     if (cap > 0) out[copy] = 0;
   }
 

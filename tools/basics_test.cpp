@@ -1853,6 +1853,17 @@ int main()
     gui->customNameCopy(buf, sizeof(buf));
     expect("custom: name is editable", strcmp(buf, "Tricky Lydian") == 0, std::string(buf));
   }
+  // An empty name request clears the stored name (the field sends it on full edit-out).
+  gui->request(bhl::GuiState::Request::Name, "");
+  timeline.runFor(2);
+  {
+    char buf[33] = {};
+    gui->customNameCopy(buf, sizeof(buf));
+    expect("custom: an empty name request clears the stored name", strcmp(buf, "") == 0,
+           std::string(buf));
+  }
+  gui->request(bhl::GuiState::Request::Name, "Tricky Lydian");
+  timeline.runFor(2);
   // Hold C again so the scale is in force for the clear check.
   holdControl(&timeline, {48});
   timeline.runFor(1);

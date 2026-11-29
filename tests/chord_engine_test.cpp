@@ -605,7 +605,7 @@ int main()
               })());
 
   // Degrees 0 and 2 stack exactly like the built-in skip-2 rule: degree 0 is
-  // C E G A-ish, degree 2 the same notes with the degree-2 root on top.
+  // C D# F G#, degree 2 the same notes with the degree-2 root on top.
   {
     int classes[kStackedChordNotes];
     rootPositionChordClasses(custom, 0, classes);
@@ -647,13 +647,12 @@ int main()
                buildStackedChord(empty, 60, VoicingType::Close).count == 0);
   }
 
-  // Contrary motion follows the custom scale: session C3 (pc 0), press C4 (pc 0,
-  // one octave up = 8 scale steps). bottom C4 (pc 0). The walk down 8 octaves steps
-  // is 8 notes: nothing is found below C4 (C3 = the session key is C3; 8 steps down
-  // from C4 lands on B2-ish) -- spot check determinism instead of the pitch.
+  // Contrary motion runs against the recorded scale: session C4 (60), bottom C3 (48),
+  // press C5 (72). C4 up to C5 is 8 scale steps, so the walk from the bottom goes
+  // 8 scale notes down: C3 -> B2 -> G#2 -> G2 -> F2 -> E2 -> D#2 -> D2 -> C2 (36).
   {
     const int n = contraryNote(custom, 60, 48, 72);
-    expectTrue("custom: contrary note is in the scale or -1", n == -1 || (absolutePitchClasses(custom) >> (n % 12) & 1u));
+    expectTrue("custom: contrary note walks the recorded scale (C2)", n == 36);
   }
 
   if (failures)

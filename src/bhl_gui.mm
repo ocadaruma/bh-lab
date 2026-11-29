@@ -452,11 +452,9 @@ Snapshot takeSnapshot(GuiState *state)
   s.recordMask = state->recordMask.load(std::memory_order_relaxed);
   s.customMask = state->customMask.load(std::memory_order_relaxed);
   {
-    const uint32_t len = state->customNameLen.load(std::memory_order_acquire);
-    s.customNameLen = static_cast<int>(len);
-    if (len > 32) s.customNameLen = 32;
-    std::memcpy(s.customName, state->customName, static_cast<size_t>(s.customNameLen));
-    s.customName[s.customNameLen] = 0;
+    state->customNameCopy(s.customName, sizeof(s.customName));
+    s.customNameLen = static_cast<int>(state->customNameLen.load(std::memory_order_acquire));
+    if (s.customNameLen > 32) s.customNameLen = 32;
   }
   s.vel[0] = state->velBottom.load(std::memory_order_relaxed);
   s.vel[1] = state->velSecond.load(std::memory_order_relaxed);
@@ -489,6 +487,8 @@ Snapshot takeSnapshot(GuiState *state)
 - (void)drawScaleControls;
 - (void)updateNameField;
 - (void)nameFieldChanged:(NSNotification *)note;
+- (void)nameFieldEditingBegan:(NSNotification *)note;
+- (void)nameFieldEditingEnded:(NSNotification *)note;
 - (NSRect)modeSwitchRect:(int)index;
 - (NSRect)recordButtonRect;
 - (NSRect)clearButtonRect;
@@ -539,32 +539,38 @@ Snapshot takeSnapshot(GuiState *state)
                                              selector:@selector(nameFieldChanged:)
                                                  name:NSControlTextDidChangeNotification
                                                object:_nameField];
-  // Escape cancels a recording in progress. Tab and Return blur the name field, and
-  // Escape blurs it too when there is no recording to cancel. The view does not own
-  // focus, so a local key monitor is the reliable route; other keys pass through.
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(nameFieldEditingBegan:)
+                                                 name:NSControlTextDidBeginEditingNotification
+                                               object:_nameField];
+  [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(nameFieldEditingEnded:)
+                                                 name:NSControlTextDidEndEditingNotification
+                                               object:_nameField];
+  // Escape cancels a recording in progress; Escape/Tab/Return leave the name field
+  // behind while it is being edited. The view does not own focus, so a local key
+  // monitor is the route. Only Escape/Tab/Return are ever swallowed, and only while
+  // one of the two plugin-owned states is active -- keys aimed at the rest of the
+  // host app pass through untouched.
   // NB: do not capture self or the field in this block -- the monitor is removed in
   // dealloc, and capturing them would keep the view alive past its lifetime. The
-  // resign itself is delivered to the name field in the mouseDown path (a strong
-  // reference); the keys just drive the window's first responder to nil.
+  // editing state the block needs rides in the GuiState mirror instead.
   bhl::GuiState *escapeState = _state;
   _escapeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                                     handler:^NSEvent *(NSEvent *ev) {
-    const int recording = escapeState->recording.load(std::memory_order_relaxed);
-    const int keyCode = [ev keyCode];
-    if (recording != 0 && keyCode == 53)
+    const int keyCode = [ev keyCode];  // 53 Escape, 48 Tab, 36 Return
+    if (keyCode != 53 && keyCode != 48 && keyCode != 36) return ev;
+    if (escapeState->nameFieldEditing.load(std::memory_order_relaxed) != 0)
+    {
+      [[NSApp keyWindow] makeFirstResponder:nil];
+      return nil;  // Swallow the key event.
+    }
+    if (keyCode == 53 &&
+        escapeState->recording.load(std::memory_order_relaxed) != 0)
     {
       escapeState->request(GuiState::Request::RecordCancel);
       [[NSApp keyWindow] makeFirstResponder:nil];
       return nil;  // Swallow the key event.
-    }
-    // Tab, Return, and Escape all leave the name field behind.
-    if (keyCode == 53 || keyCode == 48 || keyCode == 36)
-    {
-      if ([[NSApp keyWindow] firstResponder] != nil)
-      {
-        [[NSApp keyWindow] makeFirstResponder:nil];
-        return nil;  // Swallow the key event.
-      }
     }
     return ev;
   }];
@@ -587,6 +593,12 @@ Snapshot takeSnapshot(GuiState *state)
   {
     [[NSNotificationCenter defaultCenter] removeObserver:self
                                                        name:NSControlTextDidChangeNotification
+                                                     object:_nameField];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                       name:NSControlTextDidBeginEditingNotification
+                                                     object:_nameField];
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+                                                       name:NSControlTextDidEndEditingNotification
                                                      object:_nameField];
     [_nameField release];
   }
@@ -691,8 +703,9 @@ Snapshot takeSnapshot(GuiState *state)
   const bool custom = _state->customMode.load(std::memory_order_relaxed) != 0;
   [_nameField setHidden:!custom];
   if (!custom) return;
-  // Never clobber the text while the user is editing the field.
-  if ([[NSApp keyWindow] firstResponder] == _nameField) return;
+  // Never clobber the text while the user is editing the field (the first responder
+  // while editing is the window's field editor, so the editing flag is the test).
+  if (_state->nameFieldEditing.load(std::memory_order_relaxed) != 0) return;
   char buf[33] = {};
   _state->customNameCopy(buf, sizeof(buf));
   NSString *want = [NSString stringWithUTF8String:buf];
@@ -705,6 +718,18 @@ Snapshot takeSnapshot(GuiState *state)
   (void)note;
   if (_state->customMode.load(std::memory_order_relaxed) == 0) return;
   _state->request(GuiState::Request::Name, [[_nameField stringValue] UTF8String]);
+}
+
+- (void)nameFieldEditingBegan:(NSNotification *)note
+{
+  (void)note;
+  _state->nameFieldEditing.store(1, std::memory_order_relaxed);
+}
+
+- (void)nameFieldEditingEnded:(NSNotification *)note
+{
+  (void)note;
+  _state->nameFieldEditing.store(0, std::memory_order_relaxed);
 }
 
 - (void)stopTimer
