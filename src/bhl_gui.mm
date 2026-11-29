@@ -559,6 +559,12 @@ Snapshot takeSnapshot(GuiState *state)
   _escapeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
                                                                     handler:^NSEvent *(NSEvent *ev) {
     const int keyCode = [ev keyCode];  // 53 Escape, 48 Tab, 36 Return
+    // Only ever act on the bare keys: any modified combination (Cmd+Tab, Ctrl+Return,
+    // ...) is a shortcut that must keep working in the host app and the OS.
+    if ([ev modifierFlags] &
+        (NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl |
+         NSEventModifierFlagCommand))
+      return ev;
     if (keyCode != 53 && keyCode != 48 && keyCode != 36) return ev;
     if (escapeState->nameFieldEditing.load(std::memory_order_relaxed) != 0)
     {

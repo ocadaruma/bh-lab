@@ -143,7 +143,10 @@ int main(int argc, const char **)
         [NSApp stop:nil];
         return nil;
       }
-      if ([event modifierFlags] & NSEventModifierFlagCommand) return nil;
+      // Modified Cmd/Ctrl combinations are shortcuts (Cmd+Q, Ctrl+Cmd+Q, ...): let
+      // them through to the app and the OS instead of eating them.
+      if ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl))
+        return event;
       if (event.isARepeat) return nil;
 
       const int note = noteForKey(event);
