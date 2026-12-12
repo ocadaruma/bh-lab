@@ -11,6 +11,7 @@
 // Written against the plain CLAP C API; the AUv2 wrapper turns it into a .component.
 
 #include <clap/clap.h>
+#include <clapwrapper/auv2.h>
 
 #include <atomic>
 #include <cstdarg>
@@ -1576,6 +1577,51 @@ const clap_plugin_params_t kParamsExtension = {paramsCount,        paramsGetInfo
                                                paramsGetValue,     paramsValueToText,
                                                paramsTextToValue,  paramsFlush};
 
+// AUv2 display order (clap-wrapper's CLAP_PLUGIN_AUV2_PARAM_ORDERING extension):
+// the order the AUv2 parameter list shows, independent of the frozen CLAP ids.
+// order[position] is the CLAP param index at that position. Borrow switches sit
+// together, voicing-related params next to each other, velocities read top-down.
+constexpr size_t kAuv2DisplayOrder[kNumParams] = {
+    0,   // Voicing
+    13,  // Inversion
+    1,   // Control Zone Root
+    2,   // Trigger Zone Start
+    3,   // Borrow Top
+    4,   // Borrow 2nd
+    5,   // Borrow 3rd
+    12,  // Borrow 4th
+    6,   // Contrary Motion
+    10,  // Velocity Top
+    9,   // Velocity 2nd (second from the top)
+    8,   // Velocity 3rd (third from the top)
+    7,   // Velocity 4th (bottom voice)
+    11,  // Velocity Contrary
+};
+
+// Compile-time sanity: every param index appears exactly once (the wrapper also
+// validates at run time and asserts in debug builds).
+constexpr bool kAuv2OrderIsPermutation()
+{
+  bool seen[kNumParams] = {};
+  for (size_t i = 0; i < kNumParams; ++i)
+  {
+    const size_t v = kAuv2DisplayOrder[i];
+    if (v >= kNumParams || seen[v]) return false;
+    seen[v] = true;
+  }
+  return true;
+}
+static_assert(kAuv2OrderIsPermutation(), "AUv2 display order must be a permutation");
+
+bool CLAP_ABI auv2GetParamOrder(const clap_plugin_t *, size_t *order, size_t paramCount)
+{
+  if (paramCount != kNumParams) return false;
+  memcpy(order, kAuv2DisplayOrder, sizeof(kAuv2DisplayOrder));
+  return true;
+}
+
+const clap_plugin_auv2_param_ordering_t kAuv2ParamOrderingExtension = {auv2GetParamOrder};
+
 // ---------------------------------------------------------------------------
 // clap_plugin_note_ports / audio_ports
 // ---------------------------------------------------------------------------
@@ -2058,6 +2104,7 @@ const void *CLAP_ABI pluginGetExtension(const clap_plugin_t *, const char *id)
   if (!strcmp(id, CLAP_EXT_NOTE_PORTS)) return &kNotePortsExtension;
   if (!strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kAudioPortsExtension;
   if (!strcmp(id, CLAP_EXT_STATE)) return &kStateExtension;
+  if (!strcmp(id, CLAP_PLUGIN_AUV2_PARAM_ORDERING)) return &kAuv2ParamOrderingExtension;
 #if defined(__APPLE__)
   if (!strcmp(id, CLAP_EXT_GUI)) return &kGuiExtension;
 #endif
