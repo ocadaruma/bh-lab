@@ -34,6 +34,11 @@ void reset(const clap_plugin_t *plugin, Timeline *timeline)
   setup.addParam(kVelThird, 1.0);
   setup.addParam(kVelTop, 1.0);
   setup.addParam(kVelContrary, 1.0);
+  setup.addParam(kChanBottom, 0);  // Follow
+  setup.addParam(kChanSecond, 0);
+  setup.addParam(kChanThird, 0);
+  setup.addParam(kChanTop, 0);
+  setup.addParam(kChanContrary, 0);
   (void)plugin;
   timeline->run(&setup);
   timeline->runFor(2);
@@ -68,6 +73,31 @@ std::string describeVel(const std::vector<Emitted> &events)
     if (!text.empty()) text += " ";
     text += std::string(e.on ? "on" : "off") + ":" + std::to_string(e.key) + "@"
             + std::to_string((int)std::lround(e.velocity * 100.0));
+  }
+  return text;
+}
+
+// describe, with each event's MIDI channel (0-based, as the event carries it).
+std::string describeChan(const std::vector<Emitted> &events)
+{
+  std::string text;
+  for (const auto &e : events)
+  {
+    if (!text.empty()) text += " ";
+    text += (e.on ? "on:" : "off:") + std::to_string(e.key) + "@ch" + std::to_string(e.channel);
+  }
+  return text;
+}
+
+// The (key, channel) pairs of a note-on list, in emission order.
+std::string describeOnChan(const std::vector<Emitted> &events)
+{
+  std::string text;
+  for (const auto &e : events)
+  {
+    if (!e.on) continue;
+    if (!text.empty()) text += " ";
+    text += std::to_string(e.key) + "@ch" + std::to_string(e.channel);
   }
   return text;
 }
@@ -1892,6 +1922,76 @@ int main()
   }
   g_emitted.clear();
 
+  // --- state save/load: legacy v7 migration ------------------------------------
+  {
+    // v8 appended the five output channel parameters, so a v7 blob carries fourteen
+    // params where v8 carries nineteen. The file's own params load; the new ones keep
+    // whatever the plugin already had -- here a channel set before the load, which the
+    // file knows nothing about and must not overwrite.
+    struct MemCtx3 { std::vector<uint8_t> *bytes; size_t pos = 0; };
+
+    std::vector<uint8_t> v7;
+    auto append = [&v7](double d) {
+      uint8_t b[8];
+      memcpy(b, &d, 8);
+      v7.insert(v7.end(), b, b + 8);
+    };
+    append(7.0);   // version
+    append(14.0);  // the parameter count the writing build had
+    append(0.0);   // voicing
+    append(48.0);  // control root
+    append(55.0);  // trigger start -- a value the file is the only source for
+    append(0.0);   // borrow top
+    append(0.0);   // borrow second
+    append(0.0);   // borrow third
+    append(0.0);   // contrary
+    append(1.0);   // vel bottom
+    append(1.0);   // vel second
+    append(1.0);   // vel third
+    append(1.0);   // vel top
+    append(1.0);   // vel contrary
+    append(0.0);   // borrow fourth
+    append(0.0);   // inversion
+    append(0.0);   // selection (C major 6th)
+    append(0.0);   // custom mode
+    append(0.0);   // custom mask
+
+    MemCtx3 ctx{&v7, 0};
+    auto read = [](const clap_istream_t *istream, void *buffer, uint64_t size) -> int64_t {
+      auto *ctx = static_cast<MemCtx3 *>(istream->ctx);
+      if (ctx->pos + size > ctx->bytes->size()) return 0;
+      memcpy(buffer, ctx->bytes->data() + ctx->pos, size);
+      ctx->pos += size;
+      return (int64_t)size;
+    };
+    auto *stateExt3 = static_cast<const clap_plugin_state_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_STATE));
+
+    // A channel set before the load, which the v7 blob cannot mention.
+    {
+      InputEvents setup;
+      setup.addParam(kChanTop, 6);
+      timeline.run(&setup);
+    }
+
+    clap_istream_t in = {&ctx, read};
+    const bool ok = stateExt3->load(plugin, &in);
+    expect("state: v7 blob loads", ok);
+    const auto *paramsExt = static_cast<const clap_plugin_params_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    double triggerStart = 0, chanTop = 0;
+    if (paramsExt)
+    {
+      paramsExt->get_value(plugin, kTriggerStart, &triggerStart);
+      paramsExt->get_value(plugin, kChanTop, &chanTop);
+    }
+    expect("state: v7 restores the parameters it carries", std::lround(triggerStart) == 55,
+           "trigger start=" + std::to_string(triggerStart));
+    expect("state: v7 leaves the newer parameters alone", std::lround(chanTop) == 6,
+           "channel top=" + std::to_string(chanTop));
+    expect("state: v7 loads as auto mode", gui->customMode.load(std::memory_order_relaxed) == 0);
+  }
+
   // --- state save/load: legacy v5 migration ─────────────────────────────────────
   {
     // A v5 blob is the same as v7 minus the last two doubles; it loads as auto with
@@ -1964,6 +2064,249 @@ int main()
   }
   g_emitted.clear();
 
+  // --- output channels ----------------------------------------------------------
+  // Each generated note can leave on a channel of its own, so a host can route the
+  // voices of one chord to different tracks. 0 (the default) means the channel of the
+  // key that triggered the chord; 1..16 are fixed channels, labelled 1-based.
+  reset(plugin, &timeline);
+  holdControl(&timeline, {48});  // C2: C major 6th in force
+
+  // Follow: the whole chord leaves on the channel the key arrived on.
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 3);
+    timeline.run(&press);
+  }
+  {
+    const std::string got = describeOnChan(g_emitted);
+    expect("channel: follow keeps the chord on the pressed key's channel",
+           got == "52@ch3 55@ch3 57@ch3 60@ch3", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0, 3);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // A fixed channel moves just that voice: the top note to channel 5 (0-based 4).
+  {
+    InputEvents setup;
+    setup.addParam(kChanTop, 5);
+    timeline.run(&setup);
+  }
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 3);
+    timeline.run(&press);
+  }
+  {
+    const std::string got = describeOnChan(g_emitted);
+    expect("channel: a fixed channel moves only that voice",
+           got == "52@ch3 55@ch3 57@ch3 60@ch4", got);
+  }
+  // The note-off goes out on the channel the note sounded on, not on the key's.
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0, 3);
+    timeline.run(&release);
+  }
+  {
+    const std::string got = describeChan(g_emitted);
+    expect("channel: every note-off follows its own note-on's channel",
+           got == "off:52@ch3 off:55@ch3 off:57@ch3 off:60@ch4", got);
+  }
+  g_emitted.clear();
+
+  // All four voices on their own channel. The parameters are labelled from the top --
+  // Channel 4th is the bottom note -- while the ids are named from the bottom, as the
+  // velocity ids are: kChanBottom is the 4th, kChanSecond the 3rd, kChanThird the 2nd.
+  {
+    InputEvents setup;
+    setup.addParam(kChanBottom, 2);  // the bottom note
+    setup.addParam(kChanSecond, 3);
+    setup.addParam(kChanThird, 4);
+    setup.addParam(kChanTop, 5);     // the top note
+    timeline.run(&setup);
+  }
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 3);
+    timeline.run(&press);
+  }
+  {
+    const std::string got = describeOnChan(g_emitted);
+    expect("channel: each voice can sit on its own channel",
+           got == "52@ch1 55@ch2 57@ch3 60@ch4", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0, 3);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // A re-trigger keeps each voice's channel: the released chord's offs and the new
+  // chord's ons both carry the channels their voices were set to.
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8, 3);
+    timeline.run(&press);
+  }
+  g_emitted.clear();
+  {
+    InputEvents restrike;
+    restrike.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.9, 3);
+    timeline.run(&restrike);
+  }
+  {
+    const std::string got = describeChan(g_emitted);
+    expect("channel: a re-trigger releases and re-sounds on the same channels",
+           got == "off:52@ch1 off:55@ch2 off:57@ch3 off:60@ch4 "
+                  "on:52@ch1 on:55@ch2 on:57@ch3 on:60@ch4",
+           got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0, 3);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // A pass-through note is forwarded with its own channel: only generated notes move.
+  // Eb5 is outside C major 6th diminished, so it passes through rather than triggering.
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 75, 0.8, 7);
+    timeline.run(&press);
+  }
+  {
+    const std::string got = describeOnChan(g_emitted);
+    expect("channel: a pass-through note keeps its own channel", got == "75@ch7", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 75, 0.0, 7);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+  reset(plugin, &timeline);
+
+  // The contrary note has a channel of its own too.
+  {
+    InputEvents setup;
+    setup.addParam(kContraryMotion, 1);
+    setup.addParam(kChanContrary, 9);
+    timeline.run(&setup);
+  }
+  holdControl(&timeline, {48});
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 69, 0.8, 3);  // A4: the session starts
+    timeline.run(&press);
+  }
+  g_emitted.clear();
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 71, 0.8, 3);  // B4 over the session
+    timeline.run(&press);
+  }
+  {
+    // B4's chord D4 F4 Ab4 B4 follows the key's channel, its contrary note B3 does not.
+    const std::string got = describeOnChan(g_emitted);
+    expect("channel: the contrary note leaves on its own channel",
+           got == "62@ch3 65@ch3 68@ch3 71@ch3 59@ch8", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 71, 0.0, 3);
+    timeline.run(&release);
+  }
+  {
+    const std::string got = describeChan(g_emitted);
+    expect("channel: the contrary note-off follows its own channel",
+           got.find("off:59@ch8") != std::string::npos, got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 69, 0.0, 3);
+    timeline.run(&release);
+  }
+  g_emitted.clear();
+
+  // --- output channels through the borrow revert ------------------------------------
+  // The revert rewrites a held chord's voice list in place, releasing some voices and
+  // claiming others; both halves have to keep the channel their voice was set to.
+  reset(plugin, &timeline);
+  {
+    InputEvents setup;
+    setup.addParam(kBorrowTop, 2);      // Next
+    setup.addParam(kBorrowSecond, 2);   // Next
+    // Two voices pinned, the third left following the key: C5 to channel 2, E5 to
+    // channel 3, Ab5 follows the press (channel 3), B5 to channel 5.
+    setup.addParam(kChanBottom, 2);
+    setup.addParam(kChanSecond, 3);
+    setup.addParam(kChanTop, 5);
+    timeline.run(&setup);
+  }
+  holdControl(&timeline, {48});
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 83, 0.8, 3);  // B5 -> C5 E5 Ab5 B5
+    timeline.run(&press);
+  }
+  g_emitted.clear();
+  {
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 69, 0.8, 3);  // A4 reverts the borrow in place
+    timeline.run(&press);
+  }
+  {
+    // Ab5 and B5 go off on the channels their voices were set to; G5 and A5 come in on
+    // those same two channels, while C5 and E5 stay untouched.
+    const std::string got = describeChan(g_emitted);
+    expect("channel: the revert releases and claims on each voice's channel",
+           got == "off:80@ch3 off:83@ch4 on:79@ch3 on:81@ch4", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 69, 0.0, 3);  // A4 ends the un-borrowed form
+    timeline.run(&release);
+  }
+  {
+    // The borrowed shape is only re-claimed where it already sounds, so nothing new is
+    // sounded; the two un-borrowed notes go quiet on their own channels.
+    const std::string got = describeChan(g_emitted);
+    expect("channel: ending the un-borrowed form releases on each voice's channel",
+           got == "off:79@ch3 off:81@ch4", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 83, 0.0, 3);  // B5
+    timeline.run(&release);
+  }
+  {
+    const std::string got = describeChan(g_emitted);
+    expect("channel: releasing the trigger key releases every voice on its channel",
+           got == "off:72@ch1 off:76@ch2", got);
+  }
+  g_emitted.clear();
+  {
+    InputEvents release;
+    release.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    timeline.run(&release);
+  }
+  reset(plugin, &timeline);
+
   // --- state save/load ──────────────────────────────────────────────────────────
   // The custom scale and the auto latch ride in the state blob;
   // a save followed by a load brings everything back.
@@ -1995,8 +2338,8 @@ int main()
     expect("state: save succeeds", saved);
 
     // The blob writes a version we know about.
-    expect("state: saved layout is version 7", mem.bytes.size() > 8 &&
-                                                 (*reinterpret_cast<const double *>(mem.bytes.data())) == 7.0,
+    expect("state: saved layout is version 8", mem.bytes.size() > 8 &&
+                                                 (*reinterpret_cast<const double *>(mem.bytes.data())) == 8.0,
            "bytes=" + std::to_string(mem.bytes.size()));
 
     // Read back through the plugin's own load on the same instance.

@@ -44,6 +44,14 @@ struct GuiState
   std::atomic<double> velThird = {1};
   std::atomic<double> velTop = {1};
   std::atomic<double> velContrary = {1};
+  // The output MIDI channel of the same five notes: 0 = follow the channel of the key
+  // that triggered the chord, 1..16 = a fixed channel. Named like the velocities
+  // (bottom = the lowest note) while the parameters label them from the top.
+  std::atomic<int> chanBottom = {0};
+  std::atomic<int> chanSecond = {0};
+  std::atomic<int> chanThird = {0};
+  std::atomic<int> chanTop = {0};
+  std::atomic<int> chanContrary = {0};
 
   // Clicks are handed to the audio thread, which turns them into real parameter changes
   // the host can record. A small queue rather than a single slot, so two quick clicks
@@ -65,6 +73,11 @@ struct GuiState
     VelThird,
     VelTop,
     VelContrary,
+    ChanBottom,
+    ChanSecond,
+    ChanThird,
+    ChanTop,
+    ChanContrary,
     ScaleMode,
     RecordStart,
     RecordCancel,
@@ -157,6 +170,21 @@ struct GuiState
         break;
       case Request::VelContrary:
         velContrary.store(value, std::memory_order_relaxed);
+        break;
+      case Request::ChanBottom:
+        chanBottom.store(static_cast<int>(value), std::memory_order_relaxed);
+        break;
+      case Request::ChanSecond:
+        chanSecond.store(static_cast<int>(value), std::memory_order_relaxed);
+        break;
+      case Request::ChanThird:
+        chanThird.store(static_cast<int>(value), std::memory_order_relaxed);
+        break;
+      case Request::ChanTop:
+        chanTop.store(static_cast<int>(value), std::memory_order_relaxed);
+        break;
+      case Request::ChanContrary:
+        chanContrary.store(static_cast<int>(value), std::memory_order_relaxed);
         break;
       case Request::ControlRoot:
         controlRoot.store(static_cast<int>(value), std::memory_order_relaxed);
@@ -279,6 +307,24 @@ ViewRect guiContraryToggleRect(double viewWidth);
 // 2 third, 3 top, 4 contrary note); the display rows read TOP | 2ND | 3RD | 4TH |
 // CONTRARY (labels count from the top, as in the Drop voicing names).
 ViewRect guiVelStepperRect(int index, double viewWidth);
+
+// Test support: a row's output-channel cell, by its note index (0 bottom .. 4 contrary).
+ViewRect guiChanCellRect(int index, double viewWidth);
+
+// Test support: the rect the channel dropdown of a note index opens at, and one item of
+// it. Item 0 is FOLLOW, 1..16 the MIDI channels.
+ViewRect guiChanMenuRect(int index, double viewWidth);
+ViewRect guiChanMenuItemRect(int index, int item, double viewWidth);
+
+// Test support: open a row's channel dropdown (index 0 bottom .. 4 contrary), or close
+// it with a negative index, so a preview or a test can render the open menu without
+// synthesising a click.
+void guiSetOpenChannelMenu(void *view, int index);
+
+// Test support: put the pointer over a channel cell (index 0 bottom .. 4 contrary) or
+// over an item of the open dropdown (0 = FOLLOW, 1..16), -1 for neither, so a preview
+// can render the hover state without synthesising a mouse move.
+void guiSetHover(void *view, int cell, int item);
 
 // Platform view lifecycle. The returned handle is an NSView* on macOS.
 void *guiCreate(GuiState *state);

@@ -61,7 +61,7 @@ struct InputEvents
     for (const auto &param : params) order.push_back(&param.header);
   }
 
-  void addNote(uint16_t type, uint32_t time, int16_t key, double velocity)
+  void addNote(uint16_t type, uint32_t time, int16_t key, double velocity, int16_t channel = 0)
   {
     clap_event_note_t ev = {};
     ev.header.size = sizeof(ev);
@@ -70,7 +70,7 @@ struct InputEvents
     ev.header.type = type;
     ev.note_id = -1;
     ev.port_index = 0;
-    ev.channel = 0;
+    ev.channel = channel;
     ev.key = key;
     ev.velocity = velocity;
     notes.push_back(ev);
@@ -98,6 +98,7 @@ struct Emitted
   int key = 0;
   bool on = false;
   double velocity = 0;
+  int16_t channel = 0;  // 0-based, as the event carries it.
 };
 
 std::vector<Emitted> g_emitted;
@@ -111,7 +112,7 @@ bool CLAP_ABI collectEvent(const clap_output_events_t *, const clap_event_header
 
   const auto *note = reinterpret_cast<const clap_event_note_t *>(header);
   g_emitted.push_back({g_blockStart + header->time, note->key,
-                       header->type == CLAP_EVENT_NOTE_ON, note->velocity});
+                       header->type == CLAP_EVENT_NOTE_ON, note->velocity, note->channel});
   return true;
 }
 
@@ -250,5 +251,12 @@ constexpr clap_id kVelTop = 10;
 constexpr clap_id kVelContrary = 11;
 constexpr clap_id kBorrowFourth = 12;  // Appended last: ids are never inserted.
 constexpr clap_id kInversion = 13;  // Appended last: ids are never inserted.
+// The output channel of each generated note: 0 = follow the pressed key, 1..16 fixed.
+// Named from the bottom (bottom = the lowest note), like the velocity ids above.
+constexpr clap_id kChanBottom = 14;
+constexpr clap_id kChanSecond = 15;
+constexpr clap_id kChanThird = 16;
+constexpr clap_id kChanTop = 17;
+constexpr clap_id kChanContrary = 18;
 
 }  // namespace bhl_test

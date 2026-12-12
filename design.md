@@ -158,3 +158,27 @@ Based on Barry Harris's diminished scale, the plugin triggers a chord
   - Press A => C4 E4 G4 A4 (the session starts; bottom note C4)
   - Press B while A is held => B3, plus B's own chord D4 F4 Ab4 B4 (A->B is one scale step; one step down from C4 is B)
   - Press C while A is held => A3, plus C's own chord E3 G3 A3 C5 (A->C is two scale steps; two steps down from C4 is A)
+
+## Output channels
+- Each note a trigger generates can leave on a MIDI channel of its own, so one trigger can
+  feed several instruments; a host that filters by channel (Logic's per-track MIDI In
+  Channel, together with Internal MIDI In) can then route the voices of one chord to
+  different tracks.
+  * The four chord notes, bottom to top, and the contrary motion's extra note: each has
+    its own channel parameter (Channel 4th / 3rd / 2nd / Top / Contrary), named the way
+    the Drop voicing names are -- counted from the top, so Channel 4th is the bottom note
+  * The value is Follow (0, the default) or a channel 1..16. Follow sends the note on the
+    channel of the key that triggered the chord, which is what every version before these
+    parameters did. In the GUI a cell reads as a dash when it follows (the glyph the
+    borrow matrix uses for None) and as the channel number otherwise
+- Only generated notes are affected. A pass-through note, and the control-zone notes, are
+  forwarded on the channel they arrived on, untouched
+- The channel is a property of the voice, remembered by the held chord when it is
+  triggered: the note-off, the expression events, and the borrow revert (which rewrites a
+  held chord's voices in place) all use the channel the voice actually sounds on, not the
+  channel of the key that triggered it
+- In the GUI the channel sits beside each velocity fader, in the same five-row list; the
+  cell opens a dropdown (FOLLOW plus the 16 channels) rather than stepping. The cell keeps
+  one fixed width whatever it reads, so the five rows hold the same columns
+- The cells and the dropdown's items highlight under the pointer; a cell under an open
+  dropdown does not, since the dropdown covers it

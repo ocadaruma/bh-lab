@@ -35,6 +35,17 @@
     --key-black: #2b2b2b;
     --key-border: #737373;
     --key-black-border: #0d0d0d;
+
+    /* Proposal: the row below the panels moves down when the channel strip variant is
+       selected, and the window grows to fit it. */
+    --zone-top: 282px;
+    --kb-top: 332px;
+    --view-h: 420px;
+  }
+  body[data-layout="strip"] {
+    --zone-top: 356px;
+    --kb-top: 406px;
+    --view-h: 494px;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   [hidden] { display: none !important; }
@@ -56,7 +67,7 @@
   .mockup-bar button:hover { color: var(--text-lit); border-color: #3a3b40; }
 
   .view {
-    position: relative; width: 920px; height: 420px; flex: none;
+    position: relative; width: 920px; height: var(--view-h); flex: none;
     background: var(--bg); border-radius: 12px; border: 1px solid #26272b;
     overflow: hidden;
   }
@@ -176,9 +187,105 @@
   }
   .vel-value { width: 40px; flex: none; text-align: right; font-size: 10.5px; font-weight: 700; color: var(--text-lit); }
 
+  /* ---- output channel (proposal) -------------------------------------
+     Two layouts are offered for the same five values (4th / 3rd / 2nd / top /
+     contrary), switched from the mockup bar:
+       inline — a CHANNEL column in the velocity panel's rows
+       strip  — a full-width strip below the three panels, window 74px taller
+     Values: FOLLOW (the note leaves on the channel of the pressed key, today's
+     behaviour) or 1..16. */
+  .ch-cell {
+    display: flex; align-items: center; flex: none; margin-left: 6px;
+    background: var(--panel-fill); border: 1px solid var(--line); border-radius: 6px;
+    height: 20px; cursor: pointer;
+  }
+  .ch-cell:hover { border-color: #3a3b40; }
+  .ch-cell.open { border-color: var(--accent-dark); }
+  .ch-value {
+    width: 42px; flex: none; text-align: center;
+    font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--text-lit);
+    cursor: pointer;
+  }
+  .ch-value.follow { color: var(--text-faint); font-weight: 400; }
+  .ch-caret {
+    width: 12px; flex: none; text-align: center;
+    font-size: 7px; color: var(--text-faint);
+  }
+  .ch-cell:hover .ch-caret { color: var(--text-dim); }
+
+  .vel-head {
+    position: absolute; left: 14px; right: 14px; top: 25px; height: 10px;
+    display: flex; align-items: center;
+    font-size: 8px; font-weight: 700; letter-spacing: 0.1em; color: #55565c;
+  }
+  .vel-head .h-label { width: 52px; flex: none; }
+  .vel-head .h-vel { flex: 1; text-align: center; margin: 0 6px; }
+  .vel-head .h-ch { width: 34px; flex: none; text-align: center; margin-left: 8px; }
+
+  .ch-strip {
+    position: absolute; left: 20px; top: 282px; width: 852px; height: 60px;
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .ch-strip .panel-title { top: 9px; }
+  .ch-strip .cells {
+    position: absolute; left: 14px; right: 14px; top: 26px; height: 26px;
+    display: flex; gap: 10px;
+  }
+  .ch-strip .cell {
+    flex: 1; display: flex; align-items: center;
+    background: var(--panel-fill); border: 1px solid var(--line); border-radius: 7px;
+  }
+  .ch-strip .cell .vel-label { width: 54px; padding-right: 6px; text-align: right; }
+  .ch-strip .cell .ch-value { flex: 1; width: auto; font-size: 11px; text-align: center; }
+  .ch-strip .cell .ch-caret { width: 16px; }
+
+  body[data-layout="inline"] .ch-strip { display: none; }
+  body[data-layout="inline"] .vel-head { display: flex; }
+  body[data-layout="inline"] #panel-velocity .ch-cell { display: flex; }
+  body[data-layout="inline"] .vel-label { width: 52px; }
+  body[data-layout="inline"] .vel-value { width: 26px; font-size: 10px; }
+  body[data-layout="inline"] .ch-cell {
+    margin-left: 8px; padding-right: 2px;
+    /* Fixed width: a dash plus the caret is all it has to hold, and every row must keep
+       the same columns whatever the value, or the faders would shift between rows. */
+    width: 34px;
+  }
+  body[data-layout="inline"] .ch-value {
+    width: auto; flex: 1; min-width: 0;
+    text-align: center; font-size: 9px;
+    white-space: nowrap; overflow: hidden;
+  }
+
+  /* ---- the channel dropdown ----
+     Drawn by the plugin view itself (the whole UI is one custom NSView with manual hit
+     testing, so there is no NSPopUpButton anywhere today). It floats over the panels:
+     FOLLOW on its own row, then 1..16 in two columns, so the list stays 156px tall and
+     fits below even the CONTRARY row without flipping. */
+  .ch-popup {
+    position: absolute; z-index: 40; width: 122px;
+    background: #202126; border: 1px solid #3d3e44; border-radius: 8px;
+    padding: 5px; box-shadow: 0 6px 18px rgba(0,0,0,0.55);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 2px;
+  }
+  .ch-popup .item {
+    height: 15px; border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--text-dim); cursor: pointer;
+  }
+  .ch-popup .item:hover { background: #2c2d33; color: var(--text-lit); }
+  .ch-popup .item.selected { background: var(--accent); color: #1a1208; }
+  .ch-popup .item.wide { grid-column: 1 / -1; }
+  .ch-popup .item.follow { color: var(--text-faint); }
+  .ch-popup .item.follow.selected { color: #1a1208; }
+  .ch-scrim { position: absolute; inset: 0; z-index: 30; }
+  body[data-layout="strip"] .vel-head { display: none; }
+  body[data-layout="strip"] #panel-velocity .ch-cell { display: none; }
+  .ch-strip .ch-cell { display: flex; }
+
   /* ---- zone steppers ---- */
   .stepper {
-    position: absolute; top: 282px; height: 36px; width: 170px;
+    position: absolute; top: var(--zone-top); height: 36px; width: 170px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
     display: flex; align-items: center;
   }
@@ -199,7 +306,7 @@
 
   /* ---- keyboard ---- */
   .keyboard {
-    position: absolute; left: 20px; top: 332px;
+    position: absolute; left: 20px; top: var(--kb-top);
     width: 880px; height: 72px;
     border: 1px solid #3a3b40; border-radius: 4px; overflow: hidden;
     background: #101010;
@@ -211,7 +318,7 @@
 
   /* ---- custom scale: mode switch + record button ---- */
   .mode-switch {
-    position: absolute; top: 282px; left: 388px; width: 132px; height: 36px;
+    position: absolute; top: var(--zone-top); left: 388px; width: 132px; height: 36px;
     display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden;
     background: var(--panel);
   }
@@ -224,7 +331,7 @@
   .mode-switch button:not(.selected):hover { color: var(--text-lit); }
 
   .record-btn {
-    position: absolute; top: 282px; left: 534px; width: 132px; height: 36px;
+    position: absolute; top: var(--zone-top); left: 534px; width: 132px; height: 36px;
     background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
     color: var(--text-dim); font: inherit; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
     cursor: pointer; display: flex; align-items: center; justify-content: center;
@@ -244,7 +351,7 @@
   .headline-input:focus { border-bottom-color: var(--accent); }
 
   .clear-btn {
-    position: absolute; top: 282px; left: 678px; width: 72px; height: 36px;
+    position: absolute; top: var(--zone-top); left: 678px; width: 72px; height: 36px;
     background: transparent; border: 1px solid var(--line); border-radius: 8px;
     color: var(--text-faint); font: inherit; font-size: 10.5px; letter-spacing: 0.06em;
     cursor: pointer;
@@ -265,6 +372,7 @@
   <div class="mockup-bar">
     <span class="tag">bh-lab · GUI mockup · mirrors src/bhl_gui.mm</span>
     <button id="toggle-state">State: playing</button>
+    <button id="toggle-layout">Layout: inline (alt: strip)</button>
   </div>
 
   <div class="view" id="view">
@@ -293,8 +401,18 @@
     </section>
 
     <section class="panel panel-2" id="panel-velocity">
-      <div class="panel-title">NOTE VELOCITY</div>
+      <div class="panel-title" id="velocity-title">NOTE VELOCITY</div>
+      <div class="vel-head">
+        <div class="h-label"></div>
+        <div class="h-vel">VELOCITY</div>
+        <div class="h-ch">CHANNEL</div>
+      </div>
       <div class="divider" style="top:152px;width:256px"></div>
+    </section>
+
+    <section class="ch-strip" id="panel-channel">
+      <div class="panel-title">OUTPUT CHANNEL — per chord voice</div>
+      <div class="cells" id="channel-cells"></div>
     </section>
 
     <div class="stepper control" id="control-stepper">
@@ -324,7 +442,11 @@
     <div class="keyboard" id="keyboard"></div>
   </div>
 
-  <p class="hint">Click buttons to switch state · drag the velocity faders · use the stepper arrows to move the zones.<br>
+  <p class="hint">Click buttons to switch state · drag the velocity faders · use the stepper arrows to move the zones.
+  Click a <b>channel</b> cell to pick its output channel from the dropdown.<br>
+  <b>FOLLOW</b> keeps today's behaviour (the note leaves on the channel of the pressed key);
+  a number routes that voice to a fixed channel, so a Logic track with <i>MIDI In Channel</i> set
+  to it picks up just that voice.
   Static recreation of the existing plugin UI (see <code>src/bhl_gui.mm</code>), rebuilt in HTML/CSS for ideation — not wired to the plugin.</p>
 
 <script>
@@ -354,6 +476,8 @@ const state = {
   borrows: [0,0,0,0],       // row order: Top, 2nd, 3rd, 4th
   contrary: false,
   vel: [1,1,1,1,1],         // note indices: 0 bottom, 1 second, 2 third, 3 top, 4 contrary
+  chan: [0,0,0,0,0],        // output channel per voice: 0 = follow input, 1..16
+  openChan: null,           // voice whose channel dropdown is open, null when closed
   controlRoot: 57,
   triggerStart: 60,
   // The previewed state (gui-preview "playing"): A minor 6th, C4 on top.
@@ -585,25 +709,30 @@ function renderFaders() {
         <div class="vel-fill"></div>
         <div class="vel-knob"></div>
       </div>
-      <div class="vel-value">100%</div>`;
-    const track = row.querySelector(".vel-track");
-    const set = (clientX) => {
+      <div class="vel-value">100%</div>
+      ${channelCell(note)}`;
+    const track = row.querySelector(".vel-track");    const set = (clientX) => {
       const r = track.getBoundingClientRect();
       const frac = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
       state.vel[note] = Math.round(frac * 2.0 / 0.05) * 0.05;
       updateFaders();
     };
     row.addEventListener("pointerdown", e => {
+      if (e.target.closest(".ch-cell")) return;  // the channel stepper is not a fader
       row.setPointerCapture(e.pointerId);
       set(e.clientX);
     });
     row.addEventListener("pointermove", e => {
       if (e.buttons & 1) set(e.clientX);
     });
-    row.addEventListener("dblclick", () => { state.vel[note] = 1.0; updateFaders(); });
+    row.addEventListener("dblclick", e => {
+      if (e.target.closest(".ch-cell")) return;
+      state.vel[note] = 1.0; updateFaders();
+    });
     panel.appendChild(row);
   }
   updateFaders();
+  renderChannelStrip();
 }
 
 function updateFaders() {
@@ -616,6 +745,129 @@ function updateFaders() {
     row.querySelector(".vel-value").textContent = Math.round(state.vel[note] * 100) + "%";
   });
 }
+
+// ---- Output channel (proposal) ------------------------------------------
+// 0 = FOLLOW (leave on the pressed key's channel), 1..16 = fixed output channel.
+// Indexed like state.vel: 0 bottom, 1 second, 2 third, 3 top, 4 contrary note.
+const CH_MIN = 0, CH_MAX = 16;
+
+function channelCell(note) {
+  return `<div class="ch-cell" data-ch-cell="${note}" title="Output channel">` +
+    `<div class="ch-value" data-ch-value="${note}"></div>` +
+    `<div class="ch-caret">▼</div></div>`;
+}
+
+// ---- The dropdown -------------------------------------------------------
+function openChannelMenu(note) {
+  state.openChan = note;
+  renderChannelPopup();
+}
+
+function closeChannelMenu() {
+  state.openChan = null;
+  removeChannelPopup();
+  document.querySelectorAll(".ch-cell.open").forEach(e => e.classList.remove("open"));
+}
+
+function removeChannelPopup() {
+  document.getElementById("ch-popup")?.remove();
+  document.getElementById("ch-scrim")?.remove();
+}
+
+function renderChannelPopup() {
+  const note = state.openChan;
+  removeChannelPopup();
+  const cell = document.querySelector(`[data-ch-cell="${note}"]`);
+  if (!cell) return;
+  cell.classList.add("open");
+
+  const scrim = document.createElement("div");
+  scrim.className = "ch-scrim";
+  scrim.id = "ch-scrim";
+  scrim.addEventListener("click", closeChannelMenu);
+  document.getElementById("view").appendChild(scrim);
+
+  const pop = document.createElement("div");
+  pop.className = "ch-popup";
+  pop.id = "ch-popup";
+  let html = `<div class="item wide follow${state.chan[note] === 0 ? " selected" : ""}"
+              data-ch-pick="0">FOLLOW</div>`;
+  for (let c = 1; c <= CH_MAX; ++c)
+    html += `<div class="item${state.chan[note] === c ? " selected" : ""}"
+             data-ch-pick="${c}">${c}</div>`;
+  pop.innerHTML = html;
+  document.getElementById("view").appendChild(pop);
+
+  // Anchor to the cell: right-aligned under it, flipped above when it would not fit.
+  const viewBox = document.getElementById("view").getBoundingClientRect();
+  const box = cell.getBoundingClientRect();
+  const H = pop.offsetHeight;
+  let top = box.bottom - viewBox.top + 3;
+  if (top + H > viewBox.height - 8) top = box.top - viewBox.top - H - 3;
+  pop.style.top = top + "px";
+  pop.style.left = Math.min(box.right - viewBox.left - pop.offsetWidth, viewBox.width - pop.offsetWidth - 8) + "px";
+
+  pop.addEventListener("click", e => {
+    const item = e.target.closest("[data-ch-pick]");
+    if (!item) return;
+    state.chan[state.openChan] = parseInt(item.dataset.chPick, 10);
+    closeChannelMenu();
+    updateChannels();
+  });
+}
+
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeChannelMenu(); });
+
+function updateChannels() {
+  document.querySelectorAll("[data-ch-value]").forEach(el => {
+    const note = parseInt(el.dataset.chValue, 10);
+    const v = state.chan[note];
+    // A dash, the glyph the borrow matrix uses for None, when the voice follows the
+    // pressed key; the dropdown spells it out as FOLLOW.
+    el.textContent = v === 0 ? "\u2014" : String(v);
+    el.classList.toggle("follow", v === 0);
+  });
+}
+
+function renderChannelStrip() {
+  const host = document.getElementById("channel-cells");
+  host.innerHTML = "";
+  for (const {note, label} of VEL_ROWS) {
+    const cell = document.createElement("div");
+    cell.className = "cell";
+    cell.innerHTML = `<div class="vel-label">${label}</div>${channelCell(note)}`;
+    host.appendChild(cell);
+  }
+  updateChannels();
+}
+
+document.addEventListener("click", e => {
+  const cell = e.target.closest("[data-ch-cell]");
+  if (cell) {
+    const note = parseInt(cell.dataset.chCell, 10);
+    if (state.openChan === note) closeChannelMenu();
+    else openChannelMenu(note);
+  }
+});
+
+// ---- Layout switch (mockup only) ---------------------------------------
+const layoutBtn = document.getElementById("toggle-layout");
+// The starting layout can be forced from the URL (#strip / #inline) so both proposals
+// can be screenshotted without clicking.
+let layout = location.hash === "#strip" ? "strip" : "inline";
+function applyLayout() {
+  document.body.dataset.layout = layout;
+  layoutBtn.textContent = "Layout: " + layout + (layout === "inline" ? " (alt: strip)" : " (alt: inline)");
+  // With the CHANNEL column the panel holds two per-voice settings, so its title
+  // generalises; without it the panel is velocity only, as today.
+  document.getElementById("velocity-title").textContent =
+      layout === "inline" ? "VOICES" : "NOTE VELOCITY";
+}
+layoutBtn.addEventListener("click", () => {
+  layout = layout === "inline" ? "strip" : "inline";
+  applyLayout();
+});
+applyLayout();
 
 // ---- Zone steppers -----------------------------------------------------
 const controlStepper = document.getElementById("control-stepper");
@@ -790,6 +1042,11 @@ function init() {
   renderRecordButton(); renderClearButton();
   renderHeader();
   renderKeyboard();
+  // Screenshot hooks: #inline&demo=1 fills the cells with labels of different widths,
+  // #inline&open=3 opens that voice's dropdown on load.
+  if (/demo=1/.test(location.hash)) { state.chan = [0, 5, 12, 16, 0]; updateChannels(); }
+  const open = location.hash.match(/open=(\d+)/);
+  if (open) openChannelMenu(parseInt(open[1], 10));
 }
 init();
 </script>

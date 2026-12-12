@@ -63,6 +63,16 @@ NSColor *lineSoft()  // #2b2c30 -- borders and dividers.
   return rgb(0.169, 0.173, 0.188);
 }
 
+NSColor *lineStrong()  // #3a3b40 -- the border of a control under the pointer.
+{
+  return rgb(0.227, 0.231, 0.251);
+}
+
+NSColor *fillHover()  // #2c2d33 -- a dropdown item under the pointer.
+{
+  return rgb(0.173, 0.176, 0.201);
+}
+
 NSColor *trackBg()  // #141518 -- fader tracks.
 {
   return rgb(0.078, 0.082, 0.094);
@@ -232,15 +242,22 @@ const int kBorrowSlotDirs[3] = {static_cast<int>(BorrowDir::Prev),
                                 static_cast<int>(BorrowDir::None),
                                 static_cast<int>(BorrowDir::Next)};
 
-// ---- Note velocity panel: five faders stacked in pitch order (Top, 2nd, 3rd, 4th)
-// with the contrary fader below a divider. Click or drag the track to set, in 5% steps;
-// double-click resets the note to 100%. ----
+// ---- Voices panel: the four velocity faders stacked in pitch order (Top, 2nd, 3rd,
+// 4th) with the contrary fader below a divider, and beside each one the output channel
+// that note leaves on. Click or drag the track to set the velocity, in 5% steps;
+// double-click resets the note to 100%. Click a channel cell to open its dropdown. ----
 
 constexpr int kVelStepperCount = kStackedChordNotes + 1;
 constexpr CGFloat kVelRowH = 24;
 constexpr CGFloat kVelTrackH = 8;
-constexpr CGFloat kVelLabelW = 56;
-constexpr CGFloat kVelValueW = 40;
+constexpr CGFloat kVelLabelW = 52;
+constexpr CGFloat kVelValueW = 26;
+// The channel cell keeps one fixed width whatever its value reads, so the five rows
+// hold the same columns and the faders line up. A dash and the caret are the widest it
+// has to hold; the two-digit channels fit beside them.
+constexpr CGFloat kChanCellW = 34;
+constexpr CGFloat kChanCellH = 20;
+constexpr CGFloat kChanGap = 8;
 
 // Display slot -> note index (0 bottom, 1 second, 2 third, 3 top, 4 contrary). The
 // labels count from the top, as in the Drop voicing names.
@@ -255,15 +272,62 @@ NSRect velTrackRect(int slot, CGFloat viewWidth)
 {
   (void)viewWidth;
   const CGFloat x = panelX(2) + kPanelPad + kVelLabelW + 8;
-  const CGFloat w = kInnerW - kVelLabelW - 8 - kVelValueW - 8;
+  const CGFloat w = kInnerW - kVelLabelW - 8 - kVelValueW - 8 - kChanCellW - kChanGap;
   return NSMakeRect(x, kVelRowY[slot] + (kVelRowH - kVelTrackH) / 2, w, kVelTrackH);
 }
 
-// The clickable span of a fader row: the track with slack either side.
+// The clickable span of the velocity part of a row: the track with slack either side,
+// stopping short of the channel cell so the two never fight over one click.
 NSRect velRowRect(int slot, CGFloat viewWidth)
 {
   const NSRect t = velTrackRect(slot, viewWidth);
   return NSMakeRect(t.origin.x - 8, kVelRowY[slot], t.size.width + 16, kVelRowH);
+}
+
+// A row's channel cell: the same width on every row, right-aligned in the panel.
+NSRect chanCellRect(int slot, CGFloat viewWidth)
+{
+  (void)viewWidth;
+  return NSMakeRect(panelX(2) + kPanelPad + kInnerW - kChanCellW,
+                    kVelRowY[slot] + (kVelRowH - kChanCellH) / 2, kChanCellW, kChanCellH);
+}
+
+// The channel dropdown: FOLLOW on a row of its own, then 1..16 two per row, so the list
+// stays short enough to open below any of the five rows without leaving the window.
+constexpr int kChanItemCount = 17;  // FOLLOW + the 16 channels
+constexpr CGFloat kChanMenuPad = 5;
+constexpr CGFloat kChanMenuGap = 2;
+constexpr CGFloat kChanMenuItemH = 15;
+constexpr CGFloat kChanMenuW = 122;
+constexpr CGFloat kChanMenuItemW = (kChanMenuW - 2 * kChanMenuPad - kChanMenuGap) / 2;
+// FOLLOW takes a row of its own, the 16 channels two per row: nine rows in all.
+constexpr int kChanMenuRows = 1 + (kChanItemCount - 1 + 1) / 2;
+constexpr CGFloat kChanMenuH =
+    kChanMenuPad * 2 + kChanMenuRows * kChanMenuItemH + (kChanMenuRows - 1) * kChanMenuGap;
+
+NSRect chanMenuRect(int slot, CGFloat viewWidth)
+{
+  const NSRect cell = chanCellRect(slot, viewWidth);
+  CGFloat x = NSMaxX(cell) - kChanMenuW;
+  if (x < 8) x = 8;
+  if (x + kChanMenuW > viewWidth - 8) x = viewWidth - 8 - kChanMenuW;
+  CGFloat y = NSMaxY(cell) + 3;
+  if (y + kChanMenuH > kViewHeight - 8) y = cell.origin.y - kChanMenuH - 3;
+  return NSMakeRect(x, y, kChanMenuW, kChanMenuH);
+}
+
+// Item 0 is FOLLOW, items 1..16 the MIDI channels, two per row under it.
+NSRect chanMenuItemRect(int item, NSRect menu)
+{
+  if (item < 0 || item >= kChanItemCount) return NSZeroRect;
+  if (item == 0)
+    return NSMakeRect(menu.origin.x + kChanMenuPad, menu.origin.y + kChanMenuPad,
+                      kChanMenuW - 2 * kChanMenuPad, kChanMenuItemH);
+  const int row = (item - 1) / 2;
+  const int col = (item - 1) % 2;
+  return NSMakeRect(menu.origin.x + kChanMenuPad + col * (kChanMenuItemW + kChanMenuGap),
+                    menu.origin.y + kChanMenuPad + (row + 1) * (kChanMenuItemH + kChanMenuGap),
+                    kChanMenuItemW, kChanMenuItemH);
 }
 
 // The request a note index (0 bottom, 1 second, 2 third, 3 top, 4 contrary) maps to.
@@ -277,6 +341,26 @@ GuiState::Request velRequest(int index)
     case 3: return GuiState::Request::VelTop;
     default: return GuiState::Request::VelContrary;
   }
+}
+
+// The channel request of the same note index.
+GuiState::Request chanRequest(int index)
+{
+  switch (index)
+  {
+    case 0: return GuiState::Request::ChanBottom;
+    case 1: return GuiState::Request::ChanSecond;
+    case 2: return GuiState::Request::ChanThird;
+    case 3: return GuiState::Request::ChanTop;
+    default: return GuiState::Request::ChanContrary;
+  }
+}
+
+// What a channel cell reads as: a dash, the same glyph the borrow matrix uses for
+// None, when the note follows the pressed key, else the channel number.
+NSString *chanLabel(int value)
+{
+  return value <= 0 ? @"\u2014" : [NSString stringWithFormat:@"%d", value];
 }
 
 // ---- Zone steppers: CONTROL @ and TRIGGER @, each [ label | < | value | > ]. ----
@@ -399,6 +483,7 @@ struct Snapshot
   uint16_t recordMask = 0;
   uint16_t customMask = 0;
   double vel[kVelStepperCount] = {};
+  int chan[kVelStepperCount] = {};
 
   bool operator==(const Snapshot &o) const
   {
@@ -418,7 +503,9 @@ struct Snapshot
            recordMask == o.recordMask &&
            customMask == o.customMask &&
            vel[0] == o.vel[0] && vel[1] == o.vel[1] && vel[2] == o.vel[2] &&
-           vel[3] == o.vel[3] && vel[4] == o.vel[4];
+           vel[3] == o.vel[3] && vel[4] == o.vel[4] &&
+           chan[0] == o.chan[0] && chan[1] == o.chan[1] && chan[2] == o.chan[2] &&
+           chan[3] == o.chan[3] && chan[4] == o.chan[4];
   }
 };
 
@@ -451,6 +538,11 @@ Snapshot takeSnapshot(GuiState *state)
   s.vel[2] = state->velThird.load(std::memory_order_relaxed);
   s.vel[3] = state->velTop.load(std::memory_order_relaxed);
   s.vel[4] = state->velContrary.load(std::memory_order_relaxed);
+  s.chan[0] = state->chanBottom.load(std::memory_order_relaxed);
+  s.chan[1] = state->chanSecond.load(std::memory_order_relaxed);
+  s.chan[2] = state->chanThird.load(std::memory_order_relaxed);
+  s.chan[3] = state->chanTop.load(std::memory_order_relaxed);
+  s.chan[4] = state->chanContrary.load(std::memory_order_relaxed);
   return s;
 }
 
@@ -462,6 +554,12 @@ Snapshot takeSnapshot(GuiState *state)
   NSTimer *_timer;
   Snapshot _lastDrawn;
   int _velDragIndex;  // The fader slot being dragged, -1 when none.
+  // The row whose channel dropdown is open, -1 when none.
+  int _openChannelSlot;
+  // What the pointer is over: a channel cell, or an item of the open dropdown. Only one
+  // of the two is ever set -- an open dropdown covers the cells.
+  int _hoverCell;
+  int _hoverItem;
   // The zone stepper button being held: its stepper (0 control, 1 trigger), the step
   // direction, and the repeat timer that keeps stepping while the button is down.
   int _zoneStepIndex;
@@ -481,6 +579,13 @@ Snapshot takeSnapshot(GuiState *state)
 - (void)drawSegButton:(NSRect)r title:(NSString *)title selected:(BOOL)selected
                green:(BOOL)green font:(CGFloat)size;
 - (void)drawFaderRow:(int)slot value:(double)v;
+- (void)drawChannelCell:(int)slot value:(int)value;
+- (void)setOpenChannelSlot:(int)index;
+- (void)drawChannelMenu:(int)slot;
+- (int)channelMenuItemAt:(NSPoint)p;
+- (int)channelCellAt:(NSPoint)p;
+- (void)updateHoverFromPoint:(NSPoint)p;
+- (void)setHover:(int)cell item:(int)item;
 - (void)drawZoneStepper:(NSRect)r label:(NSString *)label labelColor:(NSColor *)color
                   value:(NSString *)value;
 - (void)velSetFromPoint:(NSPoint)p slot:(int)slot;
@@ -503,6 +608,9 @@ Snapshot takeSnapshot(GuiState *state)
   _state = state;
   _lastDrawn = Snapshot();
   _velDragIndex = -1;
+  _openChannelSlot = -1;
+  _hoverCell = -1;
+  _hoverItem = -1;
   _timer = [[NSTimer scheduledTimerWithTimeInterval:1.0 / 30.0
                                              target:self
                                            selector:@selector(tick:)
@@ -736,6 +844,81 @@ Snapshot takeSnapshot(GuiState *state)
            NSTextAlignmentRight, NSFontWeightSemibold);
 }
 
+// One row's channel cell: the value, a caret, and a border that warms while its
+// dropdown is open. The cell is a fixed width, so the columns never shift between rows.
+- (void)drawChannelCell:(int)slot value:(int)value
+{
+  const NSRect r = chanCellRect(slot, [self bounds].size.width);
+  const BOOL open = _openChannelSlot == slot;
+  // A cell under an open dropdown is covered by it, so it does not pretend to be a
+  // target: only the closed cells react to the pointer.
+  const BOOL hover = _hoverCell == slot && _openChannelSlot < 0;
+
+  NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:r xRadius:6 yRadius:6];
+  [panelFill() setFill];
+  [path fill];
+  const NSColor *stroke = open ? accentDark() : hover ? lineStrong() : lineSoft();
+  [path setLineWidth:1];
+  [stroke setStroke];
+  [path stroke];
+
+  // The caret, a small triangle on the cell's right: drawn as a path rather than a
+  // glyph so it does not depend on the font having one.
+  const CGFloat caretX = NSMaxX(r) - 10;
+  const CGFloat caretY = NSMidY(r) - 1;
+  NSBezierPath *caret = [NSBezierPath bezierPath];
+  [caret moveToPoint:NSMakePoint(caretX - 3, caretY - 1.5)];
+  [caret lineToPoint:NSMakePoint(caretX + 3, caretY - 1.5)];
+  [caret lineToPoint:NSMakePoint(caretX, caretY + 2)];
+  [caret closePath];
+  [(open ? accent() : hover ? textDim() : textFaint()) setFill];
+  [caret fill];
+
+  // The value sits in what is left of the cell beside the caret, so a dash and a
+  // two-digit channel are both centred in the same space.
+  drawText(chanLabel(value), NSMakeRect(r.origin.x, NSMidY(r) - 7, r.size.width - 17, 14), 9,
+           value <= 0 ? textFaint() : textLit(), NSTextAlignmentCenter, NSFontWeightSemibold);
+}
+
+// The open channel dropdown: a floating card with FOLLOW on its own row and the 16
+// channels below it, two per row. The current value is highlighted.
+- (void)drawChannelMenu:(int)slot
+{
+  const NSRect menu = chanMenuRect(slot, [self bounds].size.width);
+  const int current = _lastDrawn.chan[kVelDisplayOrder[slot]];
+
+  NSBezierPath *shadow =
+      [NSBezierPath bezierPathWithRoundedRect:NSOffsetRect(menu, 0, 3) xRadius:8 yRadius:8];
+  [gray(0.0, 0.45) setFill];
+  [shadow fill];
+
+  NSBezierPath *card = [NSBezierPath bezierPathWithRoundedRect:menu xRadius:8 yRadius:8];
+  [rgb(0.126, 0.129, 0.149) setFill];
+  [card fill];
+  [rgb(0.239, 0.243, 0.267) setStroke];
+  [card setLineWidth:1];
+  [card stroke];
+
+  for (int item = 0; item < kChanItemCount; ++item)
+  {
+    const int value = item;  // 0 = FOLLOW, 1..16 = the channel
+    const BOOL selected = value == current;
+    const BOOL hover = _hoverItem == item && !selected;
+    const NSRect r = chanMenuItemRect(item, menu);
+    // The list spells the first option out; the cell abbreviates it to a dash.
+    NSString *title = item == 0 ? @"FOLLOW" : chanLabel(item);
+    if (selected || hover)
+    {
+      NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4];
+      [(selected ? accent() : fillHover()) setFill];
+      [pill fill];
+    }
+    drawText(title, NSMakeRect(r.origin.x, NSMidY(r) - 7, r.size.width, 14), 9,
+             selected ? rgb(0.10, 0.07, 0.03) : item == 0 ? textFaint() : textDim(),
+           NSTextAlignmentCenter, (selected || hover) ? NSFontWeightSemibold : NSFontWeightRegular);
+  }
+}
+
 // One zone stepper: [ LABEL @ | < | value | > ].
 - (void)drawZoneStepper:(NSRect)r label:(NSString *)label labelColor:(NSColor *)color
                   value:(NSString *)value
@@ -957,7 +1140,7 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   [self drawPanel:NSMakeRect(panelX(0), kPanelY, kPanelW, kPanelH) title:@"BORROWING"];
   // No panel title here: the INVERSION / VOICING section labels name the contents.
   [self drawPanel:NSMakeRect(panelX(1), kPanelY, kPanelW, kPanelH) title:@""];
-  [self drawPanel:NSMakeRect(panelX(2), kPanelY, kPanelW, kPanelH) title:@"NOTE VELOCITY"];
+  [self drawPanel:NSMakeRect(panelX(2), kPanelY, kPanelW, kPanelH) title:@"VOICES"];
 
   // Voicing: the inversion switch under its own label, then the voicing switch
   // under its own (single rows of four buttons each, so a smaller font than the
@@ -1042,12 +1225,23 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
     }
   }
 
-  // Note velocity: four faders, a divider, then the contrary fader.
+  // Voices: four faders with their channel cells, a divider, then the contrary pair.
   {
+    // The two column heads, over the fader and over the channel cells.
+    const NSRect t = velTrackRect(0, [self bounds].size.width);
+    const NSRect c = chanCellRect(0, [self bounds].size.width);
+    drawText(@"VELOCITY", NSMakeRect(t.origin.x, kPanelY + 25, t.size.width, 10), 8,
+             textFaint(), NSTextAlignmentCenter, NSFontWeightSemibold);
+    drawText(@"CHANNEL", NSMakeRect(c.origin.x, kPanelY + 25, c.size.width, 10), 8,
+             textFaint(), NSTextAlignmentCenter, NSFontWeightSemibold);
+
     [lineSoft() setFill];
     NSRectFill(NSMakeRect(panelX(2) + kPanelPad, kPanelY + 152, kInnerW, 1));
     for (int slot = 0; slot < kVelStepperCount; ++slot)
+    {
       [self drawFaderRow:slot value:_lastDrawn.vel[kVelDisplayOrder[slot]]];
+      [self drawChannelCell:slot value:_lastDrawn.chan[kVelDisplayOrder[slot]]];
+    }
   }
 
   // ---- Zone steppers. ----
@@ -1065,6 +1259,28 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
   [self drawKeyboardInRect:keyboardRect([self bounds].size.width)
                        low:kKeyboardLow
                       high:kKeyboardHigh];
+
+  // ---- The open channel dropdown, over everything. ----
+  if (_openChannelSlot >= 0 && _openChannelSlot < kVelStepperCount)
+    [self drawChannelMenu:_openChannelSlot];
+}
+
+// Opens (index >= 0) or closes (negative) a row's channel dropdown.
+- (void)setOpenChannelSlot:(int)index
+{
+  _openChannelSlot = index;
+  [self setNeedsDisplay:YES];
+}
+
+// Which dropdown item the pointer is over, -1 when it is not over one.
+- (int)channelMenuItemAt:(NSPoint)p
+{
+  if (_openChannelSlot < 0 || _openChannelSlot >= kVelStepperCount) return -1;
+  const NSRect menu = chanMenuRect(_openChannelSlot, [self bounds].size.width);
+  if (!NSPointInRect(p, menu)) return -1;
+  for (int item = 0; item < kChanItemCount; ++item)
+    if (NSPointInRect(p, chanMenuItemRect(item, menu))) return item;
+  return -1;
 }
 
 // Sets a fader to the position the pointer is at, snapped to the 5% step and the
@@ -1182,6 +1398,39 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
     }
   }
 
+  // The open channel dropdown comes first: a click on an item picks it, a click on the
+  // open cell closes it, and anywhere else closes it and lets the click carry on to
+  // whatever control is under the pointer.
+  if (_openChannelSlot >= 0 && _openChannelSlot < kVelStepperCount)
+  {
+    const int item = [self channelMenuItemAt:p];
+    if (item >= 0)
+    {
+      _state->request(chanRequest(kVelDisplayOrder[_openChannelSlot]), item);
+      _openChannelSlot = -1;
+      [self updateHoverFromPoint:p];  // The list is gone; the cells are back.
+      [self setNeedsDisplay:YES];
+      return;
+    }
+    const BOOL onCell = NSPointInRect(p, chanCellRect(_openChannelSlot, viewWidth));
+    _openChannelSlot = -1;
+    [self updateHoverFromPoint:p];
+    [self setNeedsDisplay:YES];
+    if (onCell) return;  // Tapping the open cell again just closes it.
+  }
+
+  // A channel cell opens that voice's dropdown.
+  {
+    for (int slot = 0; slot < kVelStepperCount; ++slot)
+      if (NSPointInRect(p, chanCellRect(slot, viewWidth)))
+      {
+        _openChannelSlot = _openChannelSlot == slot ? -1 : slot;
+        [self updateHoverFromPoint:p];
+        [self setNeedsDisplay:YES];
+        return;
+      }
+  }
+
   // The velocity faders: click or drag sets, a double-click resets the note to 100%.
   {
     for (int slot = 0; slot < kVelStepperCount; ++slot)
@@ -1223,6 +1472,70 @@ NSRect zoneSpan(NSRect area, int low, int high, int lo, int hi)
       return;
     }
   }
+
+  // The pointer has not moved, but what is under it may have: a dropdown that just
+  // closed uncovers the cells again.
+  [self updateHoverFromPoint:p];
+}
+
+// The tracking area has to be (re)built here rather than in init: the wrapper puts the
+// view into its own window after it is created, and a tracking area added before that
+// never sees a mouse move.
+- (void)updateTrackingAreas
+{
+  [super updateTrackingAreas];
+  for (NSTrackingArea *area in [self trackingAreas]) [self removeTrackingArea:area];
+  NSTrackingArea *area =
+      [[NSTrackingArea alloc] initWithRect:[self bounds]
+                                  options:NSTrackingMouseMoved |
+                                          NSTrackingMouseEnteredAndExited |
+                                          NSTrackingInVisibleRect | NSTrackingActiveAlways
+                                    owner:self
+                                 userInfo:nil];
+  [self addTrackingArea:area];
+  [area release];
+}
+
+// Which channel cell the pointer is over, -1 when it is not over one.
+- (int)channelCellAt:(NSPoint)p
+{
+  for (int slot = 0; slot < kVelStepperCount; ++slot)
+    if (NSPointInRect(p, chanCellRect(slot, [self bounds].size.width))) return slot;
+  return -1;
+}
+
+- (void)setHover:(int)cell item:(int)item  // Test support exposes this as guiSetHover.
+{
+  if (_hoverCell == cell && _hoverItem == item) return;  // Nothing to repaint.
+  _hoverCell = cell;
+  _hoverItem = item;
+  [self setNeedsDisplay:YES];
+}
+
+// An open dropdown takes the pointer: its items highlight, and the cells under it are
+// not offered as targets even though a click on a visible one would switch menus.
+- (void)updateHoverFromPoint:(NSPoint)p
+{
+  if (_openChannelSlot >= 0 && _openChannelSlot < kVelStepperCount)
+    [self setHover:-1 item:[self channelMenuItemAt:p]];
+  else
+    [self setHover:[self channelCellAt:p] item:-1];
+}
+
+- (void)mouseMoved:(NSEvent *)event
+{
+  [self updateHoverFromPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+}
+
+- (void)mouseEntered:(NSEvent *)event
+{
+  [self updateHoverFromPoint:[self convertPoint:[event locationInWindow] fromView:nil]];
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+  (void)event;
+  [self setHover:-1 item:-1];
 }
 
 - (void)mouseDragged:(NSEvent *)event
@@ -1381,6 +1694,66 @@ ViewRect guiBorrowButtonRect(int row, int index, double viewWidth)
 ViewRect guiContraryToggleRect(double viewWidth)
 {
   const NSRect r = contraryToggleRect(viewWidth);
+  return {r.origin.x, r.origin.y, r.size.width, r.size.height};
+}
+
+void guiSetHover(void *view, int index, int item)
+{
+  if (!view) return;
+  // The index is the note, like the other test helpers; the drawing works in display
+  // slots, which read TOP | 2ND | 3RD | 4TH | CONTRARY.
+  int slot = -1;
+  if (index >= 0 && index < kVelStepperCount)
+  {
+    while (slot < kVelStepperCount && kVelDisplayOrder[slot] != index) ++slot;
+    if (slot >= kVelStepperCount) slot = -1;
+  }
+  [(BhlView *)view setHover:slot item:item];
+}
+
+void guiSetOpenChannelMenu(void *view, int index)
+{
+  if (!view) return;
+  BhlView *v = (BhlView *)view;
+  int slot = -1;
+  if (index >= 0 && index < kVelStepperCount)
+  {
+    while (slot < kVelStepperCount && kVelDisplayOrder[slot] != index) ++slot;
+    if (slot >= kVelStepperCount) slot = -1;
+  }
+  [v setOpenChannelSlot:slot];
+}
+
+ViewRect guiChanCellRect(int index, double viewWidth)
+{
+  // The note index, like guiVelStepperRect: 0 bottom, 1 second, 2 third, 3 top,
+  // 4 contrary.
+  if (index < 0 || index >= kVelStepperCount) return {};
+  int slot = 0;
+  while (slot < kVelStepperCount && kVelDisplayOrder[slot] != index) ++slot;
+  const NSRect r = chanCellRect(slot, viewWidth);
+  return {r.origin.x, r.origin.y, r.size.width, r.size.height};
+}
+
+ViewRect guiChanMenuRect(int index, double viewWidth)
+{
+  // Where the dropdown of the given note index would open, whether or not it is open:
+  // a test clicks the cell first, then an item of this rect.
+  if (index < 0 || index >= kVelStepperCount) return {};
+  int slot = 0;
+  while (slot < kVelStepperCount && kVelDisplayOrder[slot] != index) ++slot;
+  const NSRect r = chanMenuRect(slot, viewWidth);
+  return {r.origin.x, r.origin.y, r.size.width, r.size.height};
+}
+
+ViewRect guiChanMenuItemRect(int index, int item, double viewWidth)
+{
+  // One item of the dropdown that would open for the given note index. Item 0 is
+  // FOLLOW, 1..16 the channels.
+  if (index < 0 || index >= kVelStepperCount) return {};
+  int slot = 0;
+  while (slot < kVelStepperCount && kVelDisplayOrder[slot] != index) ++slot;
+  const NSRect r = chanMenuItemRect(item, chanMenuRect(slot, viewWidth));
   return {r.origin.x, r.origin.y, r.size.width, r.size.height};
 }
 

@@ -174,6 +174,14 @@ class Probe
     MusicDeviceMIDIEventList(_au, 0, list);
   }
 
+  // A plugin parameter, addressed the way the wrapper exposes it: the AUv2 parameter id
+  // is the CLAP param id.
+  void setParam(int id, double value)
+  {
+    AudioUnitSetParameter(_au, static_cast<AudioUnitParameterID>(id), kAudioUnitScope_Global, 0,
+                          static_cast<float>(value), 0);
+  }
+
   void startNote(float pitch, float velocity, uint8_t channel = 0)
   {
     NoteInstanceID id = 0;
@@ -280,6 +288,25 @@ int main(int argc, char **argv)
     p.midi1(0x90, 60, 100);
     p.render();
     p.midi1(0x80, 60, 0);
+    p.render();
+    p.dispose();
+  }
+  {
+    // The output channel of each generated note: bh-lab's Channel Top parameter is CLAP
+    // id 17, and 5 means MIDI channel 5 (0-based 4). The chord leaves with its top note
+    // on that channel and the rest following the key, so the UMP words must show status
+    // 0x94 on the top note and 0x90 on the others.
+    Probe p;
+    if (!p.open() || !p.initialize()) return 2;
+    printf("\n-- output channels: Channel Top = 5, chord on channel 1 --\n");
+    p.setParam(17, 5.0);
+    p.midi1(0x90, 48, 100);  // C2: the control zone, keeps C major 6th in force
+    p.render();
+    p.midi1(0x90, 60, 100);  // C3 -> E3 G3 A3 C4
+    p.render();
+    p.midi1(0x80, 60, 0);
+    p.render();
+    p.midi1(0x80, 48, 0);
     p.render();
     p.dispose();
   }

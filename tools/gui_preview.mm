@@ -1,7 +1,11 @@
 // Renders the plugin view to a PNG without a host, so the UI can be eyeballed (and
 // diffed) without opening Logic.
 //
-// Usage: gui-preview <out.png> [idle|playing|custom|recording]
+// Usage: gui-preview <out.png>
+//        [idle|playing|custom|recording|channels|channelmenu]
+//
+// "channels" shows the voices panel with a channel under the pointer; "channelmenu"
+// shows its dropdown open with one of its items under the pointer.
 
 #import <Cocoa/Cocoa.h>
 
@@ -16,7 +20,7 @@ int main(int argc, const char **argv)
   {
     if (argc < 2)
     {
-      printf("usage: gui-preview <out.png> [idle|playing]\n");
+      printf("usage: gui-preview <out.png> [idle|playing|custom|recording|channels|channelmenu]\n");
       return 2;
     }
     NSApplicationLoad();
@@ -62,7 +66,27 @@ int main(int argc, const char **argv)
       for (int k : {57, 60, 64, 66}) state.controlOn(k);
     }
 
+    // The two channel previews: a mixed set of output channels, and the same with the
+    // top voice's dropdown open.
+    if (strcmp(mode, "channels") == 0 || strcmp(mode, "channelmenu") == 0)
+    {
+      state.chanBottom.store(2);
+      state.chanSecond.store(3);
+      state.chanTop.store(5);
+    }
+
     NSView *view = (NSView *)bhl::guiCreate(&state);
+    if (strcmp(mode, "channelmenu") == 0)
+    {
+      // The dropdown open with the pointer over one of its items.
+      bhl::guiSetOpenChannelMenu(view, 3);
+      bhl::guiSetHover(view, -1, 6);
+    }
+    else if (strcmp(mode, "channels") == 0)
+    {
+      // Closed, with the pointer over the top voice's cell.
+      bhl::guiSetHover(view, 3, -1);
+    }
     NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:[view bounds]];
     [view cacheDisplayInRect:[view bounds] toBitmapImageRep:rep];
 

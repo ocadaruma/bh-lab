@@ -75,6 +75,12 @@ enum ParamId : clap_id
   kParamVelContrary = 11,
   kParamBorrowFourth = 12,
   kParamInversion = 13,
+  // Appended at the end (ids 14..18): the output MIDI channel of each generated note.
+  kParamChanFourth = 14,
+  kParamChanThird = 15,
+  kParamChanSecond = 16,
+  kParamChanTop = 17,
+  kParamChanContrary = 18,
   kNumParams
 };
 
@@ -116,6 +122,17 @@ const ParamDef kParamDefs[kNumParams] = {
     // after borrowing and before voicing.
     {kParamInversion, "Inversion", 0, static_cast<double>(InversionType::Count) - 1, 0,
      true},
+    // Appended at the end (ids 14..18): the MIDI channel each generated note leaves on,
+    // so a host can route the voices of one chord to different tracks. 0 is "follow":
+    // the note leaves on the channel of the key that triggered it, which is what every
+    // version before these did. 1..16 are the MIDI channels, counted 1-based the way
+    // they are labelled. Only generated notes are affected; a pass-through note keeps
+    // its own channel.
+    {kParamChanFourth, "Channel 4th", 0, 16, 0, true},
+    {kParamChanThird, "Channel 3rd", 0, 16, 0, true},
+    {kParamChanSecond, "Channel 2nd", 0, 16, 0, true},
+    {kParamChanTop, "Channel Top", 0, 16, 0, true},
+    {kParamChanContrary, "Channel Contrary", 0, 16, 0, true},
 };
 
 static_assert(sizeof(kParamDefs) / sizeof(kParamDefs[0]) == kNumParams,
@@ -130,7 +147,10 @@ static_assert(kParamVoicing == 0 && kParamControlRoot == 1 && kParamTriggerStart
                   kParamBorrowTop == 3 && kParamBorrowSecond == 4 && kParamBorrowThird == 5 &&
                   kParamContraryMotion == 6 && kParamVelBottom == 7 && kParamVelSecond == 8 &&
                   kParamVelThird == 9 && kParamVelTop == 10 && kParamVelContrary == 11 &&
-                  kParamBorrowFourth == 12 && kParamInversion == 13,
+                  kParamBorrowFourth == 12 && kParamInversion == 13 &&
+                  kParamChanFourth == 14 && kParamChanThird == 15 &&
+                  kParamChanSecond == 16 && kParamChanTop == 17 &&
+                  kParamChanContrary == 18,
               "ids are frozen");
 
 // The velocity parameter of each generated note of one trigger: the four chord notes
@@ -139,6 +159,12 @@ static_assert(kParamVoicing == 0 && kParamControlRoot == 1 && kParamTriggerStart
 // (2nd = second from the top, 3rd, 4th = bottom), as in the Drop voicing names.
 constexpr ParamId kNoteVelocityParams[kStackedChordNotes + 1] = {
     kParamVelBottom, kParamVelSecond, kParamVelThird, kParamVelTop, kParamVelContrary};
+
+// The output-channel parameter of each generated note, indexed exactly like the
+// velocity table above: the four chord notes low to high, then the contrary note.
+constexpr ParamId kNoteChannelParams[kStackedChordNotes + 1] = {
+    kParamChanFourth, kParamChanThird, kParamChanSecond, kParamChanTop,
+    kParamChanContrary};
 
 const char *kNoteNames[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 
@@ -213,6 +239,10 @@ struct HeldChord
   {
     int32_t noteId = -1;
     int16_t key = 0;
+    // The channel this voice was sounded on, which is not necessarily the channel of
+    // the key that triggered the chord: a voice's channel parameter can name a fixed
+    // channel. Released and re-addressed on this channel, never on held->channel.
+    int16_t channel = 0;
   } voices[kHeldVoices];
 };
 
@@ -335,6 +365,11 @@ struct Bhl
     gui.velThird.store(paramValue(kParamVelThird), std::memory_order_relaxed);
     gui.velTop.store(paramValue(kParamVelTop), std::memory_order_relaxed);
     gui.velContrary.store(paramValue(kParamVelContrary), std::memory_order_relaxed);
+    gui.chanBottom.store(paramInt(kParamChanFourth), std::memory_order_relaxed);
+    gui.chanSecond.store(paramInt(kParamChanThird), std::memory_order_relaxed);
+    gui.chanThird.store(paramInt(kParamChanSecond), std::memory_order_relaxed);
+    gui.chanTop.store(paramInt(kParamChanTop), std::memory_order_relaxed);
+    gui.chanContrary.store(paramInt(kParamChanContrary), std::memory_order_relaxed);
   }
 
   BorrowSettings borrowSettings() const
@@ -364,6 +399,17 @@ struct Bhl
     if (v < 0.0) return 0.0;
     if (v > 1.0) return 1.0;
     return v;
+  }
+
+  // The MIDI channel a generated note leaves on. The parameter is 0 ("follow") for the
+  // channel of the key that triggered the chord, or 1..16 for a fixed channel, stored
+  // 1-based and sent 0-based. Only generated notes come through here: a pass-through
+  // note is forwarded with its own channel untouched.
+  int16_t voiceChannel(ParamId id, int16_t inputChannel) const
+  {
+    const int v = paramInt(id);
+    if (v <= 0) return inputChannel < 0 ? 0 : static_cast<int16_t>(inputChannel & 0xF);
+    return static_cast<int16_t>((v - 1) & 0xF);
   }
 
   void clearContrarySession()
@@ -610,6 +656,11 @@ void drainParamRequest(Bhl *rc, const GuiState::PendingRequest &request,
     case GuiState::Request::VelThird: id = kParamVelThird; break;
     case GuiState::Request::VelTop: id = kParamVelTop; break;
     case GuiState::Request::VelContrary: id = kParamVelContrary; break;
+    case GuiState::Request::ChanBottom: id = kParamChanFourth; break;
+    case GuiState::Request::ChanSecond: id = kParamChanThird; break;
+    case GuiState::Request::ChanThird: id = kParamChanSecond; break;
+    case GuiState::Request::ChanTop: id = kParamChanTop; break;
+    case GuiState::Request::ChanContrary: id = kParamChanContrary; break;
     default: isParamRequest = false; break;
   }
   if (!isParamRequest) return;
@@ -760,7 +811,7 @@ void releaseHeld(Bhl *rc, HeldChord *held, const clap_output_events_t *out, uint
   for (int i = 0; i < held->count; ++i)
   {
     rc->gui.chordOff(held->voices[i].key);
-    releaseVoice(rc, out, time, held->channel, held->voices[i].key, velocity, type);
+    releaseVoice(rc, out, time, held->voices[i].channel, held->voices[i].key, velocity, type);
   }
   if (held->active) --rc->heldCount;
   held->active = false;
@@ -917,10 +968,12 @@ void revoiceHeldChord(Bhl *rc, HeldChord *held, const clap_event_note_t *note,
   // Snapshot the current voices before rewriting the list in place.
   const int oldCount = held->count;
   int16_t oldKeys[kHeldVoices] = {};
+  int16_t oldChannels[kHeldVoices] = {};
   int32_t oldNoteIds[kHeldVoices] = {};
   for (int i = 0; i < oldCount; ++i)
   {
     oldKeys[i] = held->voices[i].key;
+    oldChannels[i] = held->voices[i].channel;
     oldNoteIds[i] = held->voices[i].noteId;
   }
 
@@ -932,7 +985,7 @@ void revoiceHeldChord(Bhl *rc, HeldChord *held, const clap_event_note_t *note,
       if (chord.notes[j] == oldKeys[i]) shared = true;
     if (shared) continue;
     rc->gui.chordOff(oldKeys[i]);
-    releaseVoice(rc, out, note->header.time, held->channel, oldKeys[i], held->velocity,
+    releaseVoice(rc, out, note->header.time, oldChannels[i], oldKeys[i], held->velocity,
                  CLAP_EVENT_NOTE_OFF);
   }
 
@@ -947,13 +1000,17 @@ void revoiceHeldChord(Bhl *rc, HeldChord *held, const clap_event_note_t *note,
     if (carried >= 0)
     {
       held->voices[count].key = oldKeys[carried];
+      // A carried voice keeps the channel it already sounds on, which is the one its
+      // own position in the old chord resolved to.
+      held->voices[count].channel = oldChannels[carried];
       held->voices[count].noteId = oldNoteIds[carried];
     }
     else
     {
       held->voices[count].key = static_cast<int16_t>(chord.notes[j]);
+      held->voices[count].channel = rc->voiceChannel(kNoteChannelParams[j], held->channel);
       held->voices[count].noteId =
-          acquireVoice(rc, out, note->header.time, held->channel,
+          acquireVoice(rc, out, note->header.time, held->voices[count].channel,
                        static_cast<int16_t>(chord.notes[j]),
                        rc->scaleVelocity(kNoteVelocityParams[j], held->velocity));
       rc->gui.chordOn(chord.notes[j]);
@@ -1032,18 +1089,22 @@ bool restoreBorrowedForm(Bhl *rc, const clap_event_note_t *note, const clap_outp
     // Snapshot the current voices before rewriting the list in place.
     const int oldCount = h.count;
     int16_t oldKeys[kStackedChordNotes] = {};
+    int16_t oldChannels[kStackedChordNotes] = {};
     int32_t oldNoteIds[kStackedChordNotes] = {};
     for (int i = 0; i < oldCount; ++i)
     {
       oldKeys[i] = h.voices[i].key;
+      oldChannels[i] = h.voices[i].channel;
       oldNoteIds[i] = h.voices[i].noteId;
     }
 
-    // The borrowed notes that are already sounding.
+    // The borrowed notes that are already sounding, on the channel each of them sounds.
     int keep[kStackedChordNotes] = {};
     int keepCount = 0;
     for (int i = 0; i < chord.count; ++i)
-      if (findPooledVoice(rc, h.channel, chord.notes[i])) keep[keepCount++] = chord.notes[i];
+      if (findPooledVoice(rc, rc->voiceChannel(kNoteChannelParams[i], h.channel),
+                          chord.notes[i]))
+        keep[keepCount++] = chord.notes[i];
 
     // The un-borrowed notes the borrowed shape does not keep go quiet.
     for (int i = 0; i < oldCount; ++i)
@@ -1053,7 +1114,7 @@ bool restoreBorrowedForm(Bhl *rc, const clap_event_note_t *note, const clap_outp
         if (keep[k] == oldKeys[i]) kept = true;
       if (kept) continue;
       rc->gui.chordOff(oldKeys[i]);
-      releaseVoice(rc, out, note->header.time, h.channel, oldKeys[i], h.velocity,
+      releaseVoice(rc, out, note->header.time, oldChannels[i], oldKeys[i], h.velocity,
                    CLAP_EVENT_NOTE_OFF);
     }
 
@@ -1069,13 +1130,16 @@ bool restoreBorrowedForm(Bhl *rc, const clap_event_note_t *note, const clap_outp
       if (carried >= 0)
       {
         h.voices[count].key = oldKeys[carried];
+        h.voices[count].channel = oldChannels[carried];
         h.voices[count].noteId = oldNoteIds[carried];
       }
       else
       {
         h.voices[count].key = static_cast<int16_t>(keep[k]);
+        h.voices[count].channel = rc->voiceChannel(kNoteChannelParams[k], h.channel);
         h.voices[count].noteId =
-            acquireVoice(rc, out, note->header.time, h.channel, static_cast<int16_t>(keep[k]),
+            acquireVoice(rc, out, note->header.time, h.voices[count].channel,
+                         static_cast<int16_t>(keep[k]),
                          rc->scaleVelocity(kNoteVelocityParams[k], h.velocity));
         rc->gui.chordOn(keep[k]);
       }
@@ -1179,11 +1243,13 @@ void triggerChord(Bhl *rc, const clap_event_note_t *note, const clap_event_heade
   for (int i = 0; i < chord.count; ++i)
   {
     held->voices[i].key = static_cast<int16_t>(chord.notes[i]);
+    held->voices[i].channel = rc->voiceChannel(kNoteChannelParams[i], channel);
     held->voices[i].noteId = -1;
     rc->gui.chordOn(chord.notes[i]);
 
     held->voices[i].noteId =
-        acquireVoice(rc, out, note->header.time, channel, static_cast<int16_t>(chord.notes[i]),
+        acquireVoice(rc, out, note->header.time, held->voices[i].channel,
+                     static_cast<int16_t>(chord.notes[i]),
                      rc->scaleVelocity(kNoteVelocityParams[i], note->velocity));
   }
 
@@ -1207,10 +1273,13 @@ void triggerChord(Bhl *rc, const clap_event_note_t *note, const clap_event_heade
     if (extraNote >= 0)
     {
       held->voices[held->count].key = static_cast<int16_t>(extraNote);
+      held->voices[held->count].channel =
+          rc->voiceChannel(kNoteChannelParams[kStackedChordNotes], channel);
       held->voices[held->count].noteId =
-          acquireVoice(rc, out, note->header.time, channel, static_cast<int16_t>(extraNote),
+          acquireVoice(rc, out, note->header.time, held->voices[held->count].channel,
+                       static_cast<int16_t>(extraNote),
                        rc->scaleVelocity(kNoteVelocityParams[kStackedChordNotes],
-                                           note->velocity));
+                                         note->velocity));
       rc->gui.chordOn(extraNote);
       ++held->count;
     }
@@ -1373,7 +1442,9 @@ void handleEvent(Bhl *rc, const clap_event_header_t *hdr, const clap_output_even
         if (held->voices[i].noteId < 0) continue;
         clap_event_note_expression_t copy = *exp;
         copy.note_id = held->voices[i].noteId;
-        copy.channel = held->channel;
+        // Addressed on the channel the voice sounds on, which a channel parameter can
+        // have moved away from the trigger key's.
+        copy.channel = held->voices[i].channel;
         copy.key = held->voices[i].key;
         out->try_push(out, &copy.header);
       }
@@ -1476,6 +1547,17 @@ bool CLAP_ABI paramsValueToText(const clap_plugin_t *, clap_id id, double value,
       snprintf(out, cap, "%s (%d)", note, v);
       return true;
     }
+    case kParamChanFourth:
+    case kParamChanThird:
+    case kParamChanSecond:
+    case kParamChanTop:
+    case kParamChanContrary:
+      // Follow is the pressed key's channel; the numbers are the channels 1..16.
+      if (v <= 0)
+        snprintf(out, cap, "Follow");
+      else
+        snprintf(out, cap, "Ch %d", v);
+      return true;
     default:
       return false;
   }
@@ -1596,6 +1678,11 @@ constexpr size_t kAuv2DisplayOrder[kNumParams] = {
     8,   // Velocity 3rd (third from the top)
     7,   // Velocity 4th (bottom voice)
     11,  // Velocity Contrary
+    17,  // Channel Top
+    16,  // Channel 2nd (second from the top)
+    15,  // Channel 3rd (third from the top)
+    14,  // Channel 4th (bottom voice)
+    18,  // Channel Contrary
 };
 
 // Compile-time sanity: every param index appears exactly once (the wrapper also
@@ -1674,7 +1761,7 @@ const clap_plugin_audio_ports_t kAudioPortsExtension = {audioPortsCount, audioPo
 // clap_plugin_state
 // ---------------------------------------------------------------------------
 
-constexpr uint32_t kStateVersion = 7;
+constexpr uint32_t kStateVersion = 8;
 
 // Read all `bytes` bytes from the stream or fail.
 static bool readAll(const clap_istream_t *stream, void *dst, uint64_t bytes)
@@ -1706,10 +1793,13 @@ static bool writeAll(const clap_ostream_t *stream, const void *src, uint64_t byt
   return true;
 }
 
-// Layout v7: version, kNumParams, params, selection (auto), customMode, customMask.
-// V6 carried a custom scale name after the mask, which lived in this blob and no
-// longer does; v6 files still load, with the name bytes discarded. V5 is the same
-// minus the custom doubles; it loads as auto with an empty custom scale.
+// Layout v8: version, kNumParams, params, selection (auto), customMode, customMask.
+// V7 is the same with one parameter fewer per added batch: v8 appended the five output
+// channel parameters (14..18), so a v7 file carries 14 params where v8 carries 19 and
+// loads its own params, leaving the new ones at their defaults. V6 carried a custom
+// scale name after the mask, which lived in this blob and no longer does; v6 files
+// still load, with the name bytes discarded. V5 is the same minus the custom doubles;
+// it loads as auto with an empty custom scale.
 constexpr int kStateDoubles = 2 + kNumParams + 3;  // 2 header + params + selection + 2 custom fields
 
 bool CLAP_ABI stateSave(const clap_plugin_t *plugin, const clap_ostream_t *stream)
@@ -1737,10 +1827,13 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
   double header[2] = {0, 0};
   if (!readAll(stream, header, sizeof(header))) return false;
   const int version = static_cast<int>(std::lround(header[0]));
-  if (version != 5 && version != 6 && version != 7) return false;
-  if (std::lround(header[1]) != kNumParams) return false;
+  if (version < 5 || version > static_cast<int>(kStateVersion)) return false;
+  // The file carries as many parameters as the build that wrote it had; anything
+  // appended since keeps its current value.
+  const int fileParams = static_cast<int>(std::lround(header[1]));
+  if (fileParams < 0 || fileParams > kNumParams) return false;
 
-  // The tail carries params, the auto selection, and (v6/v7) custom mode/mask.
+  // The tail carries params, the auto selection, and (v6+) custom mode/mask.
   // V6 additionally carries the long-gone nameLen double after the mask.
   double tail[kNumParams + 4] = {};
   for (int i = 0; i < kNumParams; ++i)
@@ -1749,19 +1842,20 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
 
   const bool hasCustom = version >= 6;
   const uint64_t tailBytes =
-      (version == 6 ? (static_cast<uint64_t>(kNumParams) + 4) * sizeof(double)
-                    : (version == 7 ? (static_cast<uint64_t>(kNumParams) + 3) * sizeof(double)
-                                    : (static_cast<uint64_t>(kNumParams) + 1) * sizeof(double)));
+      (version == 6
+           ? (static_cast<uint64_t>(fileParams) + 4) * sizeof(double)
+           : (version >= 7 ? (static_cast<uint64_t>(fileParams) + 3) * sizeof(double)
+                           : (static_cast<uint64_t>(fileParams) + 1) * sizeof(double)));
   if (!readAll(stream, tail, tailBytes)) return false;
 
   // Validate everything before touching the plugin state: a rejected load must leave
   // the current values in place, not a half-migrated mix.
   int mode = 0;
   int mask = 0;
-  if (version == 7)
+  if (version >= 7)
   {
-    mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
-    mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
+    mode = static_cast<int>(std::lround(tail[fileParams + 1]));
+    mask = static_cast<int>(std::lround(tail[fileParams + 2]));
     if (mode != 0 && mode != 1) return false;
     if (mask < 0 || mask > 0xfff) return false;
     if (mask != 0)
@@ -1775,8 +1869,8 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
   {
     // V6 carried the (long-gone) scale name after the mask: the bytes exist, so read
     // and discard them to keep the stream aligned, and skip the name on load.
-    mode = static_cast<int>(std::lround(tail[kNumParams + 1]));
-    mask = static_cast<int>(std::lround(tail[kNumParams + 2]));
+    mode = static_cast<int>(std::lround(tail[fileParams + 1]));
+    mask = static_cast<int>(std::lround(tail[fileParams + 2]));
     if (mode != 0 && mode != 1) return false;
     if (mask < 0 || mask > 0xfff) return false;
     if (mask != 0)
@@ -1789,9 +1883,9 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
     if (!readAll(stream, nameBytes, sizeof(nameBytes))) return false;
   }
 
-  for (int i = 0; i < kNumParams; ++i)
+  for (int i = 0; i < fileParams; ++i)
     rc->params[i].store(sanitizeParam(i, tail[i]), std::memory_order_relaxed);
-  const double sel = tail[kNumParams];
+  const double sel = tail[fileParams];
   if (std::isfinite(sel) && sel >= 0 && sel < static_cast<double>(ScaleFamily::Count) * 12)
     rc->selection.store(static_cast<int>(std::round(sel)), std::memory_order_relaxed);
 
