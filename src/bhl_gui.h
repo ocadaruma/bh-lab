@@ -107,9 +107,12 @@ struct GuiState
     // interactions -- it is not processing at all. Drop the request rather than touching
     // a slot that has already been published. The drop happens BEFORE the UI mirror
     // below, so the mirror keeps its previous value and cannot diverge from the
-    // plugin state the dropped request never reached: no rollback is needed
-    // because nothing has been mirrored yet (including RecordStart/RecordCancel/
-    // Clear, whose mirror side-effects must not happen for a dropped request).
+    // plugin state the dropped request never reached: for dropped requests only,
+    // no rollback is needed because nothing has been mirrored yet (including
+    // RecordStart/RecordCancel/Clear, whose mirror side-effects must not happen
+    // for a dropped request). Accepted requests are a different case: an accepted
+    // RecordStart mirrors recording/customMask below even in auto mode, where
+    // startRecording itself is a no-op.
     if (write - read >= static_cast<uint32_t>(kRequestCapacity)) return;
 
     requests[write % kRequestCapacity] = {what, value};
@@ -125,8 +128,10 @@ struct GuiState
         // Mirror the armed state and the light-housekeeping: the previous scale is
         // discarded as soon as a record starts. The mode itself is not mirrored here --
         // startRecording is a no-op in auto mode, and claiming Custom locally would
-        // lie. (A dropped request never reaches this switch: the full-queue check
-        // above returns first, so no rollback is needed.)
+        // lie. An accepted RecordStart still mirrors recording/customMask below
+        // even in auto mode (where startRecording is a no-op). A dropped request
+        // never reaches this switch: the full-queue check above returns first, so
+        // no rollback is needed for dropped requests only.
         recording.store(1, std::memory_order_relaxed);
         recordMask.store(0, std::memory_order_relaxed);
         customMask.store(0, std::memory_order_relaxed);

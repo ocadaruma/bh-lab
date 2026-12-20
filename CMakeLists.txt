@@ -20,34 +20,20 @@ if(APPLE)
     enable_language(OBJCXX)
 endif()
 
-# C++23: AudioUnitSDK 1.4.0 (used by clap-wrapper 0.18.0) requires it
-# (concepts, std::span, std::expected in its headers).
-# C++23: AudioUnitSDK 1.4.0 (used by clap-wrapper 0.18.0) requires it
-# (concepts, std::span, std::expected in its headers).
-set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # All deps are git submodules pinned in .gitmodules:
-#   deps/clap         -> free-audio/clap @ 1.2.11
-#   deps/clap-wrapper -> free-audio/clap-wrapper @ v0.18.0
-#   deps/AudioUnitSDK -> apple/AudioUnitSDK @ AudioUnitSDK-1.4.0
+#   deps/clap         -> free-audio/clap @ 1.2.10
+#   deps/clap-wrapper -> free-audio/clap-wrapper @ v0.17.0
+#   deps/AudioUnitSDK -> apple/AudioUnitSDK @ AudioUnitSDK-1.1.0
 # (new clones need: git clone --recursive ...)
 #
 # Point the wrapper at the pinned SDKs instead of letting it fetch its own.
 set(CLAP_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/deps/clap" CACHE STRING "")
 set(AUDIOUNIT_SDK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/deps/AudioUnitSDK" CACHE STRING "")
 add_subdirectory(deps/clap-wrapper EXCLUDE_FROM_ALL)
-
-# AudioUnitSDK 1.4.0's headers use GNU statement expressions in their
-# AUSDK_Unwrap* macros; clap-wrapper 0.18.0 builds its targets with
-# -Wpedantic -Werror, so allow exactly that extension in the wrapper's
-# translation units (it is upstream SDK code, not ours to rewrite).
-if(APPLE)
-    add_compile_options(-Wno-error=gnu-statement-expression
-                        -Wno-error=gnu-statement-expression-from-macro-expansion
-                        -Wno-error=perf-constraint-implies-noexcept)
-endif()
 
 # All the plugin logic lives in a static library; the AU format links it and adds only
 # its own entry-point translation unit.
@@ -85,17 +71,6 @@ make_clapfirst_plugins(
         AUV2_SUBTYPE_CODE "BhLb"
         AUV2_INSTRUMENT_TYPE "aumi"
 )
-
-# The -Wno-error=* above must also be re-asserted on the AU target itself:
-# the wrapper's interface library appends -Wpedantic -Werror after
-# directory/target options, and -Wno-error=<specific> (unlike -Wno-<specific>)
-# still wins over a later -Werror.
-if(APPLE)
-    target_compile_options(bh-lab_auv2 PRIVATE
-            -Wno-error=gnu-statement-expression
-            -Wno-error=gnu-statement-expression-from-macro-expansion
-            -Wno-error=perf-constraint-implies-noexcept)
-endif()
 
 # Installs the .component into ~/Library/Audio/Plug-Ins/Components after each build.
 add_custom_command(TARGET bh-lab_auv2 POST_BUILD
