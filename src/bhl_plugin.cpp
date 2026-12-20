@@ -14,6 +14,7 @@
 #include <clapwrapper/auv2.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -462,7 +463,8 @@ bool scaleInForce(Bhl *rc)
 
 // Arms recording. The scale in force is discarded as soon as a new record starts;
 // recording proceeds on the next distinct pitch-class presses in the control zone.
-// Not a no-op in auto mode.
+// A no-op in auto mode (customMode == 0): recording only makes sense in custom mode,
+// so the early return below leaves the current scale untouched.
 void startRecording(Bhl *rc)
 {
   if (rc->customMode.load(std::memory_order_relaxed) == 0) return;
@@ -773,7 +775,18 @@ int32_t acquireVoice(Bhl *rc, const clap_output_events_t *out, uint32_t time, in
       const int32_t noteId = rc->nextNoteId++;
       if (rc->nextNoteId < 0) rc->nextNoteId = 0;
       if (!pushNote(out, CLAP_EVENT_NOTE_ON, time, noteId, channel, key, velocity))
-        return -1;  // Never sounded, so it is not ours to release.
+      {
+        // Never sounded, so it is not ours to release: roll the claim back
+        // (active/refs/voiceCount) instead of leaving a phantom voice that
+        // later claims would reuse without ever sounding. Mirrors the
+        // pendingOffs approach in reverse -- an undelivered note-on must not
+        // be retried as a stuck note, it must simply not exist.
+        v->active = false;
+        v->refs = 0;
+        v->noteId = -1;
+        if (rc->voiceCount > 0) --rc->voiceCount;
+        return -1;
+      }
 
       v->noteId = noteId;
     }
@@ -1565,7 +1578,7 @@ bool CLAP_ABI paramsValueToText(const clap_plugin_t *, clap_id id, double value,
 
 bool CLAP_ABI paramsTextToValue(const clap_plugin_t *, clap_id id, const char *text, double *out)
 {
-  if (id >= kNumParams) return false;
+  if (id >= kNumParams || !text || !out) return false;
 
   switch (id)
   {
@@ -1613,13 +1626,15 @@ bool CLAP_ABI paramsTextToValue(const clap_plugin_t *, clap_id id, const char *t
     case kParamVelThird:
     case kParamVelTop:
     case kParamVelContrary:
-      // Accept a plain factor ("1.5") or a percentage ("150%").
+      // Accept a plain factor ("1.5") or a percentage ("150%"). The whole
+      // string must be consumed: trailing junk such as "75x" or "48abc"
+      // is rejected rather than silently parsed as a prefix.
       {
         char *end = nullptr;
         const double v = strtod(text, &end);
-        if (end != text)
+        if (end != text && end && (*end == '\0' || (*end == '%' && end[1] == '\0')))
         {
-          *out = (end && *end == '%') ? v / 100.0 : v;
+          *out = (*end == '%') ? v / 100.0 : v;
           return true;
         }
       }
@@ -1629,9 +1644,10 @@ bool CLAP_ABI paramsTextToValue(const clap_plugin_t *, clap_id id, const char *t
   }
 
   // Fall back to a plain number so typing "48" into the zone fields works.
+  // Again the whole string must be consumed ("48abc" is not "48").
   char *end = nullptr;
   const double v = strtod(text, &end);
-  if (end == text) return false;
+  if (end == text || !end || *end != '\0') return false;
   *out = v;
   return true;
 }
@@ -1883,11 +1899,24 @@ bool CLAP_ABI stateLoad(const clap_plugin_t *plugin, const clap_istream_t *strea
     if (!readAll(stream, nameBytes, sizeof(nameBytes))) return false;
   }
 
+  // Validate the auto selection before touching any state (the comment above
+  // promises a rejected load leaves the current values in place): the family
+  // must be a built-in one (0..DimComb -- Custom is a recorded scale, never an
+  // auto latch), and DimComb's key pitch class must be 0..2, the only three
+  // distinct combinations. Anything else is rejected wholesale.
+  const double sel = tail[fileParams];
+  if (!std::isfinite(sel) || sel < 0 ||
+      sel >= static_cast<double>(ScaleFamily::Count) * 12)
+    return false;
+  const int encoded = static_cast<int>(std::round(sel));
+  const int family = encoded / 12;
+  const int keyPc = encoded % 12;
+  if (family > static_cast<int>(ScaleFamily::DimComb)) return false;
+  if (family == static_cast<int>(ScaleFamily::DimComb) && keyPc > 2) return false;
+
   for (int i = 0; i < fileParams; ++i)
     rc->params[i].store(sanitizeParam(i, tail[i]), std::memory_order_relaxed);
-  const double sel = tail[fileParams];
-  if (std::isfinite(sel) && sel >= 0 && sel < static_cast<double>(ScaleFamily::Count) * 12)
-    rc->selection.store(static_cast<int>(std::round(sel)), std::memory_order_relaxed);
+  rc->selection.store(encoded, std::memory_order_relaxed);
 
   // The custom scale is restored wholesale: version 5 predates it, so it loads as
   // auto with an empty custom scale.
@@ -2083,6 +2112,11 @@ bool CLAP_ABI pluginActivate(const clap_plugin_t *plugin, double sampleRate, uin
 {
   Bhl *rc = self(plugin);
   rc->sampleRate = sampleRate > 0 ? sampleRate : 48000.0;
+  // The contrary-motion session is transient and must not outlive an
+  // activation boundary, just as pluginReset drops it on a timeline jump;
+  // held voices are left alone here because the host owns silencing them
+  // on deactivate, unlike a reset mid-playback.
+  rc->clearContrarySession();
   bhlLog("activate rate=%.1f heldKeys=%d selection=%d", rc->sampleRate, rc->controlHeldKeys,
          rc->selection.load(std::memory_order_relaxed));
   return true;

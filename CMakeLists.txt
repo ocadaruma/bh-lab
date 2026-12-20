@@ -9,7 +9,10 @@ if(APPLE)
     set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
 endif()
 
-project(bh-lab VERSION 0.1.0 LANGUAGES C CXX)
+# Single source of truth for the version: PROJECT_VERSION feeds the AU bundle
+# (BUNDLE_VERSION below) and the CLAP descriptor in src/bhl_plugin.cpp must
+# match it; bump both together.
+project(bh-lab VERSION 0.3.0 LANGUAGES C CXX)
 
 # The AUv2 wrapper compiles Objective-C++ sources.
 if(APPLE)
@@ -99,8 +102,12 @@ if(APPLE)
 
     # Drives the installed AU the way a host does (state restore before Initialize,
     # enable-time renders), the only place host-facing behaviour can be seen.
+    # It runs headlessly (no audio device or window), so it is a ctest smoke
+    # test; it depends on the bh-lab_auv2 POST_BUILD step having installed
+    # the .component, which a full `cmake --build` guarantees before ctest.
     add_executable(au-midi-probe tools/au_midi_probe.cpp)
     target_link_libraries(au-midi-probe PRIVATE "-framework AudioToolbox" "-framework CoreFoundation")
+    add_test(NAME au-midi-probe COMMAND au-midi-probe)
 
     # Drives the installed AU the way Logic does (protocol properties, UMP output
     # event-list block) and feeds input via legacy MIDI1, UMP lists and the

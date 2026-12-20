@@ -34,9 +34,13 @@ alternating the named chord and the shared diminished (each in 4 inversions).
 Example, 6dim in C:
 
 ```
-C6    Ddim  E6    Fdim  G6    A♭dim  A6    Bdim
-C E G A   D F A♭ B   E G A C   F A♭ C E♭   G B♭ D F   …
+C6    Ddim  C6/E  Fdim  C6/G  A♭dim  C6/A  Bdim
+C E G A   D F A♭ B   E G A C   F A♭ B D   G A C E   …
 ```
+
+In this scale the even chords are all C6 inversions — the same pitch-class
+set {C, E, G, A} with C, E, G, or A in the bass — and the odd chords are
+the diminished chords (Ddim, Fdim, A♭dim, Bdim).
 
 E G A C is exactly the C6 with E in the bass.
 

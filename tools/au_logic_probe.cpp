@@ -164,14 +164,20 @@ class Probe
   // UMP protocol-1.0 input list: one MT 0x2 word per call
   void ump1(uint8_t status, uint8_t d1, uint8_t d2)
   {
-    static uint8_t buf[256];
-    MIDIEventList *list = (MIDIEventList *)buf;
-    MIDIEventPacket *cur = MIDIEventListInit(list, kMIDIProtocol_1_0);
-    uint32_t word = (0x2u << 28) | (0x0u << 24) | (uint32_t(status) << 16) |
-                    (uint32_t(d1) << 8) | d2;
-    cur = MIDIEventListAdd(list, sizeof(buf), cur, 0, 1, &word);
-    (void)cur;
-    MusicDeviceMIDIEventList(_au, 0, list);
+    // MusicDeviceMIDIEventList and the MIDIEventList helpers are macOS 12+,
+    // while the deployment target is 11.0: guard so the build stays free of
+    // -Wunguarded-availability-new and a macOS 11 host degrades silently.
+    if (__builtin_available(macOS 12.0, *))
+    {
+      static uint8_t buf[256];
+      MIDIEventList *list = (MIDIEventList *)buf;
+      MIDIEventPacket *cur = MIDIEventListInit(list, kMIDIProtocol_1_0);
+      uint32_t word = (0x2u << 28) | (0x0u << 24) | (uint32_t(status) << 16) |
+                      (uint32_t(d1) << 8) | d2;
+      cur = MIDIEventListAdd(list, sizeof(buf), cur, 0, 1, &word);
+      (void)cur;
+      MusicDeviceMIDIEventList(_au, 0, list);
+    }
   }
 
   // A plugin parameter, addressed the way the wrapper exposes it: the AUv2 parameter id

@@ -19,6 +19,7 @@ the 8th press latches the scale. The recorded scale is remembered with the proje
   - Record button → press 8 distinct notes in the control zone (pressing an already-recorded class is ignored); the 8th press latches the scale. The scale persists with the project.
   - Nothing held → pass-through, same rule as auto mode.
 - **Trigger zone** — keys at and above the trigger zone start the scale's stacked chord with the pressed note on top.
+  - The zones may overlap: the control zone wins where they overlap, so when the trigger start is set below the control root, keys from the trigger start up to the control root are trigger keys and the trigger zone extends below the control zone.
   - Example: C major 6th, press E4 → G3 A3 C4 E4.
   - Chords go through borrowing → inversion → voicing before the trigger check.
   - Out-of-scale trigger keys pass through untouched.
@@ -36,6 +37,13 @@ the 8th press latches the scale. The recorded scale is remembered with the proje
 | 3 | Borrow Top | None, Prev, Next | None |
 | 4 | Borrow 2nd | None, Prev, Next | None |
 | 5 | Borrow 3rd | None, Prev, Next | None |
+| 6 | Contrary Motion | Off, On | Off |
+| 7 | Velocity 4th | 0..200% | 100% |
+| 8 | Velocity 3rd | 0..200% | 100% |
+| 9 | Velocity 2nd | 0..200% | 100% |
+| 10 | Velocity Top | 0..200% | 100% |
+| 11 | Velocity Contrary | 0..200% | 100% |
+| 12 | Borrow 4th | None, Prev, Next | None |
 | 13 | Inversion | Root, 1st, 2nd, 3rd | Root |
 | 14 | Channel 4th | Follow, 1..16 | Follow |
 | 15 | Channel 3rd | Follow, 1..16 | Follow |
@@ -45,7 +53,10 @@ the 8th press latches the scale. The recorded scale is remembered with the proje
 
 The channel parameters are named the way the Drop voicing names are — counted from the
 top, so Channel 4th is the bottom note and Channel Contrary is the contrary motion's
-extra note. Parameter ids are never inserted or reused; 14..18 were appended.
+extra note. Parameter ids are never inserted or reused; 12, 13 and 14..18 were appended.
+The velocity parameters (ids 7..11) scale each generated note's velocity relative to the
+trigger note's velocity (100% = unchanged; above 100% amplifies, clamped to the host's
+maximum); their labels also count from the top, so Velocity 4th is the bottom note.
 
 In the GUI the follow state reads as a dash, the glyph the borrow matrix uses for None,
 and the host's parameter list spells it out as `Follow` (a number reads as `Ch 5`).

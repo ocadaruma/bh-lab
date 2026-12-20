@@ -645,6 +645,31 @@ int main()
     })());
     expectTrue("custom: empty mask -- chord fails",
                buildStackedChord(empty, 60, VoicingType::Close).count == 0);
+    // borrowedChordClasses must zero-fill (not return uninitialised entries)
+    // when offsetsFor fails, and likewise for out-of-range degrees.
+    int classes[kStackedChordNotes] = {99, 99, 99, 99};
+    borrowedChordClasses(empty, 0, kNoBorrow, classes);
+    expectTrue("borrowed: empty custom mask zero-fills",
+               classes[0] == 0 && classes[1] == 0 && classes[2] == 0 && classes[3] == 0);
+    const ScaleSelection c6 = {ScaleFamily::Major6, 0, 0};
+    classes[0] = classes[1] = classes[2] = classes[3] = 99;
+    borrowedChordClasses(c6, 8, kNoBorrow, classes);
+    expectTrue("borrowed: degree 8 zero-fills (no clamp to degree 0)",
+               classes[0] == 0 && classes[1] == 0 && classes[2] == 0 && classes[3] == 0);
+    classes[0] = classes[1] = classes[2] = classes[3] = 99;
+    borrowedChordClasses(c6, -1, kNoBorrow, classes);
+    expectTrue("borrowed: degree -1 zero-fills", classes[0] == 0 && classes[3] == 0);
+    // invertedChordClasses propagates the zero-fill instead of stale values.
+    int inv[kStackedChordNotes] = {99, 99, 99, 99};
+    invertedChordClasses(empty, 0, kNoBorrow, InversionType::Root, inv);
+    expectTrue("inverted: empty custom mask zero-fills", inv[0] == 0 && inv[3] == 0);
+    // A valid degree agrees with rootPositionChordClasses when no borrow is set.
+    int borrowed[kStackedChordNotes], root[kStackedChordNotes];
+    borrowedChordClasses(c6, 2, kNoBorrow, borrowed);
+    rootPositionChordClasses(c6, 2, root);
+    expectTrue("borrowed: no borrow matches root position",
+               borrowed[0] == root[0] && borrowed[1] == root[1] && borrowed[2] == root[2] &&
+                   borrowed[3] == root[3]);
   }
 
   // Contrary motion runs against the recorded scale: session C4 (60), bottom C3 (48),

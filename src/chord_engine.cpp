@@ -375,9 +375,17 @@ void rootPositionChordClasses(const ScaleSelection &sel, int degree, int classes
 void borrowedChordClasses(const ScaleSelection &sel, int degree, const BorrowSettings &borrow,
                           int classes[4])
 {
+  // Zero-fill on every failure, matching rootPositionStack: callers such as
+  // invertedChordClasses and buildDegreeChord read all four entries, so a
+  // partial or stale result would leak into a chord. An out-of-range degree
+  // is zero-filled too (not clamped to degree 0, as before): buildDegreeChord
+  // rejects out-of-range degrees and rootPositionStack zero-fills them, so
+  // clamping here would make the borrowed form silently disagree with both.
+  classes[0] = classes[1] = classes[2] = classes[3] = 0;
+  if (!inRange(degree, kScaleNoteCount)) return;
   int off[kScaleNoteCount];
   if (!offsetsFor(sel, off)) return;
-  const int d = inRange(degree, kScaleNoteCount) ? degree : 0;
+  const int d = degree;
 
   int rootPos[kScaleNoteCount][kStackedChordNotes];
   for (int i = 0; i < kScaleNoteCount; ++i) rootPositionStack(sel, i, rootPos[i]);

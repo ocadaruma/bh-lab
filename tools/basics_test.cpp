@@ -2403,6 +2403,151 @@ int main()
     g_emitted.clear();
   }
 
+  // --- state save/load: legacy v6 migration ------------------------------------
+  {
+    // v6 carries a custom-scale name (33 bytes) after the mask; it must be
+    // consumed and discarded, with mode/mask restored like v7+.
+    struct MemCtx6 { std::vector<uint8_t> *bytes; size_t pos = 0; };
+    std::vector<uint8_t> v6;
+    auto append = [&v6](double d) {
+      uint8_t b[8];
+      memcpy(b, &d, 8);
+      v6.insert(v6.end(), b, b + 8);
+    };
+    append(6.0);   // version
+    append(14.0);  // parameter count of the writing build
+    append(0.0);   // voicing
+    append(48.0);  // control root
+    append(55.0);  // trigger start
+    append(0.0);   // borrow top
+    append(0.0);   // borrow second
+    append(0.0);   // borrow third
+    append(0.0);   // contrary
+    append(1.0);   // vel bottom
+    append(1.0);   // vel second
+    append(1.0);   // vel third
+    append(1.0);   // vel top
+    append(1.0);   // vel contrary
+    append(0.0);   // borrow fourth
+    append(0.0);   // inversion
+    append(0.0);   // selection (C major 6th)
+    append(1.0);   // custom mode
+    append(2997.0);  // custom mask: C D E F G Ab A B (8 bits)
+    append(0.0);   // name length (discarded)
+    const char name[] = "old name";
+    v6.insert(v6.end(), name, name + sizeof(name));  // 9 bytes, padded to 33 below
+    v6.insert(v6.end(), 33 - sizeof(name), 0);
+    MemCtx6 ctx{&v6, 0};
+    auto read = [](const clap_istream_t *istream, void *buffer, uint64_t size) -> int64_t {
+      auto *c = static_cast<MemCtx6 *>(istream->ctx);
+      if (c->pos + size > c->bytes->size()) return 0;
+      memcpy(buffer, c->bytes->data() + c->pos, size);
+      c->pos += size;
+      return (int64_t)size;
+    };
+    auto *stateExt6 = static_cast<const clap_plugin_state_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_STATE));
+    clap_istream_t in = {&ctx, read};
+    expect("state: v6 blob loads", stateExt6->load(plugin, &in));
+    expect("state: v6 restores custom mode", gui->customMode.load(std::memory_order_relaxed) == 1);
+    expect("state: v6 restores custom mask",
+           gui->customMask.load(std::memory_order_relaxed) == 2997);
+
+    // Invalid auto selections are rejected wholesale, leaving state untouched:
+    // Custom (family 5) as an auto latch, and DimComb with keyPc 5 (> 2).
+    const int selBefore = gui->selection.load(std::memory_order_relaxed);
+    for (int badSel : {60, 4 * 12 + 5}) {
+      std::vector<uint8_t> bad;
+      auto app = [&bad](double d) { uint8_t b[8]; memcpy(b, &d, 8); bad.insert(bad.end(), b, b + 8); };
+      app(7.0); app(14.0);
+      for (int i = 0; i < 14; ++i) app(0.0);
+      app((double)badSel); app(0.0); app(0.0);
+      MemCtx6 bctx{&bad, 0};
+      clap_istream_t bin = {&bctx, read};
+      expect("state: invalid selection rejected", !stateExt6->load(plugin, &bin));
+    }
+    expect("state: rejected load leaves selection untouched",
+           gui->selection.load(std::memory_order_relaxed) == selBefore);
+  }
+
+  // --- paramsTextToValue: trailing junk is rejected -----------------------------
+  {
+    auto *paramsExt = static_cast<const clap_plugin_params_t *>(
+        plugin->get_extension(plugin, CLAP_EXT_PARAMS));
+    double out = -1;
+    expect("text: \"75%\" -> 0.75", paramsExt->text_to_value(plugin, kVelBottom, "75%", &out) && out == 0.75);
+    expect("text: \"75x\" rejected", !paramsExt->text_to_value(plugin, kVelBottom, "75x", &out));
+    expect("text: \"48abc\" rejected", !paramsExt->text_to_value(plugin, kControlRoot, "48abc", &out));
+    expect("text: \"48\" -> 48", paramsExt->text_to_value(plugin, kControlRoot, "48", &out) && out == 48);
+  }
+
+  // --- zone overlap: trigger start below control root ---------------------------
+  {
+    reset(plugin, &timeline);
+    InputEvents zones;
+    zones.addParam(kTriggerStart, 36);  // below control root 48
+    timeline.run(&zones);
+    holdControl(&timeline, {48});
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 40, 0.8);  // >= 36, < 48: trigger, not control
+    timeline.run(&press);
+    const std::vector<int> keys = onKeys();
+    expect("zone: trigger extends below control root when triggerStart < controlRoot",
+           keys.size() == 4 && keys.back() == 40, describe(g_emitted));
+    InputEvents rel;
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 40, 0.0);
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    timeline.run(&rel);
+    g_emitted.clear();
+  }
+
+  // --- acquireVoice failure: refused note-ons leave no phantom voices ----------
+  {
+    reset(plugin, &timeline);
+    holdControl(&timeline, {48});
+    g_failNoteOnCount = 4;  // refuse all four chord voices
+    InputEvents press;
+    press.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press);
+    expect("acquireVoice: refused note-ons emit nothing", g_emitted.empty(), describe(g_emitted));
+    g_emitted.clear();
+    InputEvents rel;
+    rel.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    timeline.run(&rel);
+    expect("acquireVoice: no phantom note-offs after refusal", g_emitted.empty(), describe(g_emitted));
+    g_emitted.clear();
+    InputEvents press2;
+    press2.addNote(CLAP_EVENT_NOTE_ON, 0, 60, 0.8);
+    timeline.run(&press2);
+    const std::vector<int> keys = onKeys();
+    expect("acquireVoice: chord sounds again after refusals (no leaked slots)",
+           keys.size() == 4 && keys[0] == 52 && keys[3] == 60, describe(g_emitted));
+    InputEvents rel2;
+    rel2.addNote(CLAP_EVENT_NOTE_OFF, 0, 60, 0.0);
+    rel2.addNote(CLAP_EVENT_NOTE_OFF, 0, 48, 0.0);
+    timeline.run(&rel2);
+    g_emitted.clear();
+  }
+
+  // --- GuiState request queue full: drop must not mirror ------------------------
+  {
+    reset(plugin, &timeline);
+    auto flushFn = gui->requestFlush;
+    auto flushCtx = gui->requestFlushContext;
+    gui->requestFlush = nullptr;
+    for (int i = 0; i < bhl::GuiState::kRequestCapacity; ++i)
+      gui->request(bhl::GuiState::Request::Voicing, 1.0);
+    gui->request(bhl::GuiState::Request::Voicing, 2.0);  // queue full: dropped
+    expect("gui queue: full-queue drop does not mirror",
+           gui->voicing.load(std::memory_order_relaxed) == 1);
+    gui->requestFlush = flushFn;
+    gui->requestFlushContext = flushCtx;
+    timeline.runFor(2);
+    expect("gui queue: dropped request never applies",
+           gui->voicing.load(std::memory_order_relaxed) == 1);
+    reset(plugin, &timeline);
+  }
+
   plugin->stop_processing(plugin);
   plugin->destroy(plugin);
   bhl_entry_deinit();
