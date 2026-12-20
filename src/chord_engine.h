@@ -165,6 +165,8 @@ void rootPositionChordClasses(const ScaleSelection &sel, int degree, int classes
 
 // The root-position stack of degree `degree` after the borrow switches are applied,
 // in the same layout. A borrowed voice may share a pitch class with another voice.
+// Like rootPositionChordClasses, an out-of-range degree or a selection with no
+// offsets (e.g. an empty custom mask) zero-fills all four entries.
 void borrowedChordClasses(const ScaleSelection &sel, int degree, const BorrowSettings &borrow,
                           int classes[4]);
 

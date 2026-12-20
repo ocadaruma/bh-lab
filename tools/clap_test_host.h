@@ -104,8 +104,17 @@ struct Emitted
 std::vector<Emitted> g_emitted;
 uint64_t g_blockStart = 0;
 
+// Test hook: when > 0, the next that many note-ons are refused (as a full
+// host queue would), so acquireVoice's rollback can be exercised.
+inline int g_failNoteOnCount = 0;
+
 bool CLAP_ABI collectEvent(const clap_output_events_t *, const clap_event_header_t *header)
 {
+  if (header->type == CLAP_EVENT_NOTE_ON && g_failNoteOnCount > 0)
+  {
+    --g_failNoteOnCount;
+    return false;
+  }
   if (header->space_id != CLAP_CORE_EVENT_SPACE_ID) return true;
   if (header->type != CLAP_EVENT_NOTE_ON && header->type != CLAP_EVENT_NOTE_OFF &&
       header->type != CLAP_EVENT_NOTE_CHOKE) return true;

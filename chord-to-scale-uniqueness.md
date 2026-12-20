@@ -35,7 +35,7 @@ Example, 6dim in C:
 
 ```
 C6    Ddim  E6    Fdim  G6    A♭dim  A6    Bdim
-C E G A   D F A♭ B   E G A C   F A♭ C E♭   G B♭ D F   …
+C E G A   D F A♭ B   E G A C   F A♭ B D   G A C E   …
 ```
 
 E G A C is exactly the C6 with E in the bass.
