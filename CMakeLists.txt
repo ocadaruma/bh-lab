@@ -11,7 +11,7 @@ endif()
 
 # Single source of truth for the version: PROJECT_VERSION feeds the AU bundle
 # (BUNDLE_VERSION below) and the CLAP descriptor in src/bhl_plugin.cpp must
-# match it (currently 0.3.0, the shipped state; bump both together).
+# match it; bump both together.
 project(bh-lab VERSION 0.3.0 LANGUAGES C CXX)
 
 # The AUv2 wrapper compiles Objective-C++ sources.

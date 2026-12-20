@@ -3,4 +3,3 @@ cmake-build-debug/
 .idea/
 .DS_Store
 *.xcuserstate
-Resources/library-inventory-disk.json
