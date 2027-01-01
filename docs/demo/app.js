@@ -115,14 +115,19 @@
     return { oscs, gain, releaseSec: 0.04, startedAt: t };
   }
 
-  // triggerKey -> { voices:Set, arpTimer, arpVoice } — keyed by the pressed
-  // key so arpeggiated chord notes can be stopped as one trigger.
+  // Non-arp triggers, keyed by the pressed key: held voices that release
+  // stops. Arpeggiate passes do NOT live here — see `passes` below.
   const triggers = new Map();
   function triggerState(triggerKey) {
     let s = triggers.get(triggerKey);
-    if (!s) { s = { voices: new Set(), arpTimer: null, arpVoice: null, arpPass: false }; triggers.set(triggerKey, s); }
+    if (!s) { s = { voices: new Set() }; triggers.set(triggerKey, s); }
     return s;
   }
+  // Independent one-shot arpeggiate passes. Every press starts a new pass
+  // with its own timer chain and current voice, so passes overlap freely
+  // (same key or different keys) and finishing one never touches another.
+  // Release never cancels a pass; passes remove themselves when done.
+  const passes = new Set();
   function stopVoice(v) {
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -132,9 +137,12 @@
   }
   function stopTrigger(triggerKey) {
     const s = triggers.get(triggerKey); if (!s) return;
-    if (s.arpTimer) { clearTimeout(s.arpTimer); s.arpTimer = null; }
     s.voices.forEach(stopVoice); s.voices.clear();
     triggers.delete(triggerKey);
+  }
+  function stopAllPasses() {
+    passes.forEach((p) => { if (p.timer) clearTimeout(p.timer); if (p.voice) stopVoice(p.voice); });
+    passes.clear();
   }
   // startVoice connects every voice into `bus` (pad/bell directly,
   // pluck/keys through their filter); registerVoice only tracks it.
@@ -290,37 +298,38 @@
     registerVoice(v, triggerKey);
   }
 
+  function startArpPass(chord, velocity, triggerKey) {
+    // One pass only: exactly one full pass, to completion, even if the key
+    // is released early. Each press creates its own pass object, so a
+    // re-press (same or different key) starts an overlapping pass and
+    // never cancels or corrupts a running one.
+    const pass = {
+      triggerKey, notes: chord.notes.slice(), velocity,
+      seq: Arp.createSequence(chord.count, arpPattern, Math.random),
+      stepMs: Arp.stepIntervalMs(arpBpm), stepIdx: 0, timer: null, voice: null,
+    };
+    passes.add(pass);
+    const step = () => {
+      if (!passes.has(pass)) return;
+      if (pass.voice) stopVoice(pass.voice); // one note at a time within this pass
+      pass.voice = startVoice(pass.notes[pass.seq[pass.stepIdx]], pass.velocity, 0);
+      pass.stepIdx++;
+      if (pass.stepIdx < pass.seq.length) pass.timer = setTimeout(step, pass.stepMs);
+      else { pass.timer = null; passes.delete(pass); } // only this pass finishes
+    };
+    pass.timer = setTimeout(step, 0); // first note immediately
+  }
+
   function playStackedChord(chord, velocity, triggerKey) {
-    if (arpOn) {
-      // One pass only: play the sequence exactly once to completion, even
-      // if the key is released early. The trigger entry is retained for the
-      // whole pass (arpPass), so press()'s triggers.has() guard ignores a
-      // re-press of the same key until the pass finishes; once the pass is
-      // done, arpPass clears and a later release stops the last voice as usual.
-      const seq = Arp.createSequence(chord.count, arpPattern, Math.random);
-      const stepMs = Arp.stepIntervalMs(arpBpm);
-      let stepIdx = 0;
-      const state = triggerState(triggerKey);
-      state.arpPass = true;
-      const step = () => {
-        const s = triggers.get(triggerKey);
-        if (!s) return;
-        if (s.arpVoice) { stopVoice(s.arpVoice); s.voices.delete(s.arpVoice); }
-        const v = startVoice(chord.notes[seq[stepIdx]], velocity, 0);
-        s.voices.add(v); s.arpVoice = v;
-        stepIdx++;
-        if (stepIdx < seq.length) s.arpTimer = setTimeout(step, stepMs);
-        else { s.arpTimer = null; s.arpPass = false; }
-      };
-      state.arpTimer = setTimeout(step, 0); // first note immediately
-      return;
-    }
+    if (arpOn) { startArpPass(chord, velocity, triggerKey); return; }
     // Strum: ascending 10–30 ms humanize spread, lowest note first.
     chord.notes.forEach((n, i) => registerVoice(startVoice(n, velocity, Arp.strumDelayMs(i, chord.count)), triggerKey));
   }
 
   function press(midi, el, velocity = 0.8) {
-    if (triggers.has(midi)) return; // ignore repeats
+    // Repeat guard for held (non-arp) triggers only. Arpeggiate presses
+    // deliberately bypass it: every press starts a new overlapping pass.
+    if (!arpOn && triggers.has(midi)) return;
     el?.classList.add('pressed');
     if (midi < TRIGGER_START) {
       heldControl.add(midi);
@@ -343,17 +352,14 @@
       chordEl.textContent = chord.notes.map(E.noteName).join(' ');
       const borrowed = Object.values(borrow).some((d) => d !== E.BorrowDir.None);
       hintEl.textContent = arpOn
-        ? `Arpeggiating one full pass (${arpPattern}, ${arpBpm} BPM) — completes even if released early — ${E.voicingTypeName(voicing)}${borrowed ? ' borrowed' : ''} stack, ${E.noteName(midi)} on top.`
+        ? `Arpeggiating one full pass (${arpPattern}, ${arpBpm} BPM) — completes even if released early; re-pressing starts another overlapping pass — ${E.voicingTypeName(voicing)}${borrowed ? ' borrowed' : ''} stack, ${E.noteName(midi)} on top.`
         : `Stacked chord (${E.voicingTypeName(voicing)}${borrowed ? ', borrowed' : ''}), ${E.noteName(midi)} on top.`;
     }
   }
   function releaseNote(midi, el) {
     el?.classList.remove('pressed');
-    const s = triggers.get(midi);
-    // Early release must NOT cancel a running arpeggiate pass: keep the
-    // trigger entry (and its timer/voices) until the pass completes.
-    // Normal non-arp voices keep their release behaviour.
-    if (!Arp.releaseCancels(Boolean(s?.arpPass))) return;
+    // Arpeggiate passes are independent of key release and are never
+    // cancelled here; only held non-arp voices stop on release.
     stopTrigger(midi);
     if (midi < TRIGGER_START && heldControl.delete(midi)) refreshSelection();
   }
@@ -448,6 +454,7 @@
   window.addEventListener('blur', () => {
     [...keyEls.values()].forEach((el) => el.classList.remove('pressed'));
     [...triggers.keys()].forEach(stopTrigger);
+    stopAllPasses(); // window lost focus: abandon running passes
     heldControl.clear(); refreshSelection();
   });
 
