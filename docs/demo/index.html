@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bh-lab — playable browser demo</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <p>Barry Harris · stacked diminished scales · chord engine ported from <code>src/chord_engine.cpp</code></p>
+  <h1>bh-lab, in your browser</h1>
+  <p>Hold a chord in the <strong style="color:var(--ctrl)">control octave</strong> to select a Barry Harris
+     stacked-diminished scale, then press keys in the <strong style="color:var(--trig)">trigger zone</strong>
+     to hear the stacked chord — the pressed note on top.</p>
+</header>
+<main>
+  <section class="hero">
+    <p><strong>Try it:</strong> hold <code>C2 · E2 · G2 · A2</code> (or <kbd>a</kbd> <kbd>d</kbd> <kbd>g</kbd> <kbd>j</kbd>),
+       then press <code>E4</code> — you hear <code>G3 A3 C4 E4</code>. Or press
+       <button class="primary" id="try-example" type="button">▶ Try the example</button></p>
+  </section>
+
+  <section class="readouts" aria-live="polite">
+    <div class="readout"><h2>Selected scale</h2><p id="status">Pass-through — nothing held in the control octave</p></div>
+    <div class="readout"><h2>Scale notes</h2><p id="scale-notes">—</p></div>
+    <div class="readout"><h2>Last chord (low → high)</h2><p id="chord">—</p></div>
+  </section>
+
+  <div class="voicings" role="group" aria-label="Voicing">
+    <button type="button" data-voicing="0" class="active">Close</button>
+    <button type="button" data-voicing="1">Drop2</button>
+    <button type="button" data-voicing="2">Drop3</button>
+    <button type="button" data-voicing="3">Drop2&amp;4</button>
+  </div>
+
+  <p id="zone-legend"></p>
+  <div id="keyboard" role="group" aria-label="Piano keyboard"></div>
+  <p id="hint"></p>
+  <p style="color:var(--muted); font-size:.9rem">Keyboard: <kbd>a w s e d f t g y h u j</kbd> = control octave C2–B2,
+     <kbd>1</kbd>–<kbd>8</kbd> = trigger white keys C3–C4. Touch and mouse work too.</p>
+
+  <article>
+    <h2>How it works</h2>
+    <ol>
+      <li><strong>Control octave (C2–B2).</strong> The held pitch classes are matched against the plugin's
+          named chords — 6dim &gt; m6dim &gt; 7dim &gt; 7♭5dim when ambiguous — or, first of all,
+          a full diminished chord plus extras belonging to exactly one other diminished chord, which selects
+          the <em>combination of diminished</em> scale. A full diminished chord alone selects nothing, and
+          nothing held means pass-through.</li>
+      <li><strong>Trigger zone (C3 and up).</strong> Pressed notes are stacked skip-one from the scale
+          (degrees <code>d, d+2, d+4, d+6</code> mod 8) with the pressed note on top, then voiced
+          (Close / Drop2 / Drop3 / Drop2&amp;4).</li>
+      <li><strong>Out-of-scale notes</strong> pass through as single notes.</li>
+    </ol>
+    <h3>Worked example</h3>
+    <p>C major 6th dim is <code>C D E F G A♭ A B</code>. Holding <code>C E G A</code> in the control octave
+       selects it. Pressing <code>E4</code> stacks the chord whose top is E, skip-one from the scale,
+       giving <code>G3 A3 C4 E4</code> in Close voicing. With Drop2 the second note from the top drops an
+       octave: <code>C3 G3 A3 E4</code>.</p>
+    <h3>What this demo does — and doesn't — port</h3>
+    <p>Ported faithfully from <code>src/chord_engine.cpp</code>: the family tables, scale identification,
+       skip-one stacking, and all four voicings. Out of scope for this MVP (as in the plugin, they sit on
+       top of that pipeline): <strong>borrowing, inversion, contrary motion, custom/recorded scales</strong>,
+       per-voice velocity and per-voice MIDI channel routing. No-match behaviour follows the engine:
+       the last valid selection is kept while notes are held.</p>
+  </article>
+
+  <footer>
+    <p><a href="https://github.com/ocadaruma/bh-lab">ocadaruma/bh-lab on GitHub</a> — the real plugin is an
+       AUv2 <code>.component</code> for macOS 11+, with multi-channel routing in Logic 11+.</p>
+  </footer>
+</main>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
