@@ -35,7 +35,12 @@
   </div>
 
   <p id="zone-legend"></p>
-  <div id="keyboard" role="group" aria-label="Piano keyboard"></div>
+  <div class="scroll-controls">
+    <button type="button" id="kb-left" aria-label="Scroll keyboard left">&lt; Scroll</button>
+    <span id="kb-position">Control octave</span>
+    <button type="button" id="kb-right" aria-label="Scroll keyboard right">Scroll &gt;</button>
+  </div>
+  <div id="keyboard-scroll"><div id="keyboard" role="group" aria-label="Piano keyboard"></div></div>
   <p id="hint"></p>
   <p style="color:var(--muted); font-size:.9rem">Keyboard: <kbd>a w s e d f t g y h u j</kbd> = control octave C2–B2,
      <kbd>1</kbd>–<kbd>8</kbd> = trigger white keys C3–C4. Touch and mouse work too.</p>

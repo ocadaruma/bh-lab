@@ -15,7 +15,7 @@
   [48, 50, 52, 53, 55, 57, 59, 60].forEach((m, i) => { KEYMAP['12345678'[i]] = m; });
 
   const $ = (s) => document.querySelector(s);
-  const kb = $('#keyboard'), statusEl = $('#status'), scaleNotesEl = $('#scale-notes'),
+  const kb = $('#keyboard'), scrollEl = $('#keyboard-scroll'), statusEl = $('#status'), scaleNotesEl = $('#scale-notes'),
         chordEl = $('#chord'), hintEl = $('#hint'), zoneLegend = $('#zone-legend');
 
   let voicing = E.Voicing.Close;
@@ -70,15 +70,26 @@
     active.delete(midi); list.forEach(stopVoice);
   }
 
-  /* ---- keyboard ---- */
+  /* ---- keyboard ----
+     Keys are absolutely positioned by white-key index (see layoutKeyboard),
+     so the track can be wider than the viewport on mobile and scroll
+     horizontally instead of shrinking keys below usable size. */
   const keyEls = new Map();
+  const pointerMidi = new Map(); // pointerId -> midi currently held by that pointer
+  let whiteW = 48;
+  const whiteCount = (() => { let n = 0; for (let m = FIRST; m <= LAST; m++) if (WHITE.includes(m % 12)) n++; return n; })();
+
   function buildKeyboard() {
+    let whiteIndex = -1;
     for (let midi = FIRST; midi <= LAST; midi++) {
       const pc = midi % 12, white = WHITE.includes(pc);
+      if (white) whiteIndex++;
       const el = document.createElement('div');
       el.className = 'key ' + (white ? 'white' : 'black') +
-        (midi < TRIGGER_START ? ' control' : ' trigger');
+        (midi < TRIGGER_START ? ' control' : ' trigger') +
+        (midi === TRIGGER_START ? ' zone-start' : '');
       el.dataset.midi = midi;
+      el.dataset.whiteIndex = whiteIndex; // preceding white key for black keys
       el.setAttribute('role', 'button');
       el.setAttribute('aria-label', E.noteName(midi) + (midi < TRIGGER_START ? ' (control)' : ' (trigger)'));
       const label = document.createElement('span');
@@ -87,16 +98,75 @@
       const keyName = Object.keys(KEYMAP).find((k) => KEYMAP[k] === midi);
       kbd.className = 'kbd-label'; kbd.textContent = keyName ? keyName.toUpperCase() : '';
       el.append(label, kbd);
-      const on = (ev) => { ev.preventDefault(); press(midi, el); };
-      const off = () => releaseNote(midi, el);
-      el.addEventListener('pointerdown', (ev) => { el.setPointerCapture?.(ev.pointerId); on(ev); });
+      el.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        el.setPointerCapture?.(ev.pointerId);
+        pointerMidi.set(ev.pointerId, midi);
+        press(midi, el);
+      });
+      const off = (ev) => {
+        const held = pointerMidi.get(ev.pointerId);
+        pointerMidi.delete(ev.pointerId);
+        if (held !== undefined) releaseNote(held, keyEls.get(held));
+      };
       el.addEventListener('pointerup', off);
       el.addEventListener('pointercancel', off);
       el.addEventListener('lostpointercapture', off);
       el.addEventListener('contextmenu', (ev) => ev.preventDefault());
       kb.appendChild(el); keyEls.set(midi, el);
     }
+    // Glide across keys while holding: pointermove reports the key under the
+    // pointer even though the original key holds pointer capture.
+    kb.addEventListener('pointermove', (ev) => {
+      const held = pointerMidi.get(ev.pointerId);
+      if (held === undefined || !ev.buttons) return;
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const midi = under && under.classList.contains('key') ? Number(under.dataset.midi) : NaN;
+      if (!Number.isNaN(midi) && midi !== held) {
+        pointerMidi.set(ev.pointerId, midi);
+        releaseNote(held, keyEls.get(held));
+        press(midi, keyEls.get(midi));
+      }
+    });
+    // Prevent double-tap zoom / page scroll while playing keys.
+    kb.addEventListener('touchstart', (ev) => ev.preventDefault(), { passive: false });
   }
+
+  function layoutKeyboard() {
+    const avail = scrollEl.clientWidth;
+    // Desktop: fill the viewport. Mobile: never shrink below a 48px white
+    // key (44px minimum tap target) — the track scrolls instead.
+    whiteW = avail >= whiteCount * 48 ? Math.floor(avail / whiteCount) : 48;
+    const blackW = Math.round(whiteW * 0.6);
+    kb.style.width = whiteCount * whiteW + 'px';
+    keyEls.forEach((el, midi) => {
+      const idx = Number(el.dataset.whiteIndex);
+      if (el.classList.contains('white')) {
+        el.style.left = idx * whiteW + 'px'; el.style.width = whiteW + 'px';
+      } else {
+        el.style.left = (idx + 1) * whiteW - blackW / 2 + 'px'; el.style.width = blackW + 'px';
+      }
+    });
+    updateKbPosition();
+  }
+
+  function updateKbPosition() {
+    const posEl = $('#kb-position'); if (!posEl) return;
+    let firstVisible = FIRST;
+    keyEls.forEach((el, midi) => {
+      const right = parseFloat(el.style.left) + parseFloat(el.style.width);
+      if (right > scrollEl.scrollLeft && midi < firstVisible) firstVisible = midi;
+    });
+    posEl.textContent = firstVisible < TRIGGER_START
+      ? `Control octave · from ${E.noteName(firstVisible)}`
+      : `Trigger zone · from ${E.noteName(firstVisible)}`;
+  }
+  scrollEl.addEventListener('scroll', updateKbPosition, { passive: true });
+  const scrollKb = (dir) => scrollEl.scrollBy({ left: dir * Math.max(200, scrollEl.clientWidth * 0.8), behavior: 'smooth' });
+  $('#kb-left').addEventListener('click', () => scrollKb(-1));
+  $('#kb-right').addEventListener('click', () => scrollKb(1));
+  let resizeRaf = 0;
+  window.addEventListener('resize', () => { cancelAnimationFrame(resizeRaf); resizeRaf = requestAnimationFrame(layoutKeyboard); });
   function highlightInScale() {
     const mask = selection ? E.absolutePitchClasses(selection) : 0;
     keyEls.forEach((el, midi) => {
@@ -201,6 +271,7 @@
   });
 
   buildKeyboard();
+  layoutKeyboard();
   refreshSelection();
   chordEl.textContent = '—';
   hintEl.textContent = lastAction;

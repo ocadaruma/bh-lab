@@ -1,39 +1,58 @@
 :root { --bg:#0f172a; --panel:#1e293b; --ink:#e2e8f0; --muted:#94a3b8; --accent:#f59e0b; --ctrl:#38bdf8; --trig:#a78bfa; }
 * { box-sizing: border-box; }
-body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
-header, main { max-width: 1100px; margin: 0 auto; padding: 1.5rem 1rem; }
-header h1 { margin:.1em 0; font-size: 2.2rem; }
-header p { color: var(--muted); max-width: 62ch; }
-.hero { background: var(--panel); border-radius: 12px; padding: 1rem 1.25rem; border: 1px solid #334155; }
+html, body { max-width: 100%; }
+body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); overflow-x: clip; touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+header, main { width:100%; max-width: 1100px; min-width:0; margin: 0 auto; padding: 1.5rem 1rem; }
+header h1 { margin:.1em 0; font-size: 2.2rem; overflow-wrap: break-word; }
+header p { color: var(--muted); max-width: 62ch; overflow-wrap: break-word; }
+.hero { background: var(--panel); border-radius: 12px; padding: 1rem 1.25rem; border: 1px solid #334155; min-width:0; }
+.hero p { overflow-wrap: break-word; margin: 0; }
 .hero strong { color: var(--accent); }
-.readouts { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px,1fr)); gap:1rem; margin:1rem 0; }
-.readout { background: var(--panel); border-radius: 10px; padding: .9rem 1rem; border: 1px solid #334155; }
+.readouts { display:grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap:1rem; margin:1rem 0; min-width:0; }
+.readout { background: var(--panel); border-radius: 10px; padding: .9rem 1rem; border: 1px solid #334155; min-width:0; }
 .readout h2 { font-size:.8rem; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:0 0 .4rem; }
-.readout p { margin:0; font-size:1.05rem; }
+.readout p { margin:0; font-size:1.05rem; overflow-wrap: break-word; }
 .voicings { display:flex; gap:.5rem; flex-wrap:wrap; margin: .75rem 0; }
-button { cursor:pointer; border:1px solid #475569; background:#334155; color:var(--ink); border-radius:8px; padding:.5rem .9rem; font-size:1rem; }
+button { cursor:pointer; border:1px solid #475569; background:#334155; color:var(--ink); border-radius:8px; padding:.5rem .9rem; font-size:1rem; min-height:44px; touch-action: manipulation; }
 button.active { background: var(--accent); color:#111; border-color: var(--accent); font-weight:700; }
 button.primary { background: var(--trig); color:#111; font-weight:700; border-color: var(--trig); }
-#hint { color: var(--muted); min-height: 1.4em; }
-#zone-legend { color: var(--muted); font-size:.9rem; margin: .5rem 0; }
-#keyboard { position:relative; display:flex; height: 260px; user-select:none; -webkit-user-select:none; touch-action:none; }
-.key { position:relative; border:1px solid #0f172a; cursor:pointer; }
-.key.white { flex:1 1 0; background:#f8fafc; color:#0f172a; border-radius:0 0 6px 6px; z-index:1; }
-.key.black { flex:0 0 60%; margin-left:-30%; background:#111827; color:#e5e7eb; height:62%; border-radius:0 0 6px 6px; z-index:2; }
+#hint { color: var(--muted); min-height: 1.4em; overflow-wrap: break-word; }
+#zone-legend { color: var(--muted); font-size:.9rem; margin: .5rem 0; overflow-wrap: break-word; }
+
+/* Keyboard: keys are absolutely positioned by app.js (white-key index),
+   so black keys sit exactly on white-key boundaries at any width.
+   The track is wider than the viewport on narrow screens and scrolls
+   horizontally inside #keyboard-scroll instead of shrinking keys. */
+#keyboard-scroll { width:100%; max-width:100%; overflow-x:auto; overflow-y:hidden; -webkit-overflow-scrolling:touch; scrollbar-width:thin; border:1px solid #334155; border-radius:10px; background:#0b1220; }
+#keyboard { position:relative; height: 280px; min-height:44px; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; touch-action:none; }
+.key { position:absolute; top:0; border:1px solid #0f172a; cursor:pointer; touch-action:none; -webkit-tap-highlight-color:transparent; }
+.key.white { height:100%; background:#f8fafc; color:#0f172a; border-radius:0 0 6px 6px; z-index:1; }
+.key.black { height:62%; background:#111827; color:#e5e7eb; border-radius:0 0 6px 6px; z-index:2; }
 .key.control.white { background:#bae6fd; } .key.control.black { background:#075985; }
 .key.trigger.white { background:#ede9fe; } .key.trigger.black { background:#4c1d95; }
+.key.zone-start.white { box-shadow: inset 4px 0 0 #fff, inset -1px 0 0 #0f172a; }
+.key.zone-start.black { box-shadow: inset 4px 0 0 #fff; }
 .key.in-scale.white { box-shadow: inset 0 -6px 0 var(--accent); }
 .key.in-scale.black { box-shadow: inset 0 -6px 0 var(--accent); }
 .key.pressed.white { background: var(--accent); } .key.pressed.black { background: var(--accent); color:#111; }
 .note-label { position:absolute; bottom:6px; left:0; right:0; text-align:center; font-size:.75rem; pointer-events:none; }
 .kbd-label { position:absolute; top:6px; left:0; right:0; text-align:center; font-size:.7rem; opacity:.7; pointer-events:none; }
 .black .note-label, .black .kbd-label { display:none; }
-article { background: var(--panel); border-radius:12px; padding:1.1rem 1.3rem; border:1px solid #334155; line-height:1.6; }
-article code { background:#0f172a; padding:.1em .35em; border-radius:4px; }
-footer { color: var(--muted); font-size:.9rem; }
+.scroll-controls { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin:.5rem 0; }
+.scroll-controls button { min-width:44px; padding:.4rem .8rem; }
+#kb-position { color: var(--muted); font-size:.9rem; text-align:center; overflow-wrap:break-word; }
+
+article { background: var(--panel); border-radius:12px; padding:1.1rem 1.3rem; border:1px solid #334155; line-height:1.6; min-width:0; overflow-wrap: break-word; }
+article code { background:#0f172a; padding:.1em .35em; border-radius:4px; overflow-wrap:anywhere; }
+footer { color: var(--muted); font-size:.9rem; overflow-wrap: break-word; }
 a { color: var(--accent); }
 @media (max-width: 640px) {
-  #keyboard { height: 200px; }
-  .note-label, .kbd-label { font-size:.6rem; }
+  header, main { padding: 1rem .75rem; }
   header h1 { font-size:1.6rem; }
+  .hero, article { padding: .9rem 1rem; }
+  #keyboard { height: 240px; }
+  .note-label { font-size:.65rem; }
+  .kbd-label { display:none; }
+  .readouts { grid-template-columns: 1fr; }
+  .voicings button { flex: 1 1 40%; }
 }
