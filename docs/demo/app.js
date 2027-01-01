@@ -21,6 +21,12 @@
         chordEl = $('#chord'), hintEl = $('#hint'), zoneLegend = $('#zone-legend');
 
   let voicing = E.Voicing.Close;
+  // Borrow per voice, labelled from the top (BorrowSettings in chord_engine.h).
+  // Applied at trigger time, before the trigger check — like the plugin.
+  // Borrow revert-on-release (buildOverrideChord) is NOT ported: releasing
+  // the trigger just stops the chord; a borrowed chord is never reverted
+  // by pressing an un-borrowed note.
+  let borrow = { top: E.BorrowDir.None, second: E.BorrowDir.None, third: E.BorrowDir.None, fourth: E.BorrowDir.None };
   let preset = 'pluck'; // pluck | pad | bell | keys
   let arpOn = false, arpBpm = 96, arpPattern = 'up';
   let baseSelection = { family: E.ScaleFamily.Major6, keyPc: 0 }; // demo default: C 6dim
@@ -286,15 +292,19 @@
 
   function playStackedChord(chord, velocity, triggerKey) {
     if (arpOn) {
-      const next = Arp.createSequence(chord.count, arpPattern, Math.random);
+      // One pass only: play the sequence exactly once, then stop whether
+      // or not the key is still held. Early release clears the timer.
+      const seq = Arp.createSequence(chord.count, arpPattern, Math.random);
       const stepMs = Arp.stepIntervalMs(arpBpm);
+      let stepIdx = 0;
       const step = () => {
         const s = triggers.get(triggerKey);
         if (!s) return;
         if (s.arpVoice) { stopVoice(s.arpVoice); s.voices.delete(s.arpVoice); }
-        const v = startVoice(chord.notes[next()], velocity, 0);
+        const v = startVoice(chord.notes[seq[stepIdx]], velocity, 0);
         s.voices.add(v); s.arpVoice = v;
-        s.arpTimer = setTimeout(step, stepMs);
+        stepIdx++;
+        s.arpTimer = stepIdx < seq.length ? setTimeout(step, stepMs) : null;
       };
       triggerState(triggerKey).arpTimer = setTimeout(step, 0); // first note immediately
       return;
@@ -314,8 +324,10 @@
       return;
     }
     // Trigger zone: always a scale is in effect (demo default / picker /
-    // held control notes), so out-of-scale keys pass through as single notes.
-    const chord = E.buildStackedChord(selection, midi, voicing);
+    // held control notes). Borrowing is applied before the trigger check,
+    // so a borrowed top can trigger a chord that the un-borrowed scale
+    // would not. Out-of-borrowed-tops keys pass through as single notes.
+    const chord = E.buildBorrowedChord(selection, midi, voicing, borrow);
     if (chord.count === 0) {
       playSingle(midi, velocity, midi);
       chordEl.textContent = E.noteName(midi) + ' (pass-through)';
@@ -323,9 +335,10 @@
     } else {
       playStackedChord(chord, velocity, midi);
       chordEl.textContent = chord.notes.map(E.noteName).join(' ');
+      const borrowed = Object.values(borrow).some((d) => d !== E.BorrowDir.None);
       hintEl.textContent = arpOn
-        ? `Arpeggiating (${arpPattern}, ${arpBpm} BPM) — ${E.voicingTypeName(voicing)} stack, ${E.noteName(midi)} on top.`
-        : `Stacked chord (${E.voicingTypeName(voicing)}), ${E.noteName(midi)} on top.`;
+        ? `Arpeggiating once (${arpPattern}, ${arpBpm} BPM) — ${E.voicingTypeName(voicing)}${borrowed ? ' borrowed' : ''} stack, ${E.noteName(midi)} on top.`
+        : `Stacked chord (${E.voicingTypeName(voicing)}${borrowed ? ', borrowed' : ''}), ${E.noteName(midi)} on top.`;
     }
   }
   function releaseNote(midi, el) {
@@ -340,6 +353,15 @@
       voicing = Number(btn.dataset.voicing);
       document.querySelectorAll('[data-voicing]').forEach((b) => b.classList.toggle('active', b === btn));
       hintEl.textContent = `Voicing: ${E.voicingTypeName(voicing)}.`;
+    });
+  });
+  // Borrow segmented controls: Prev / None / Next per voice, from the top.
+  document.querySelectorAll('[data-borrow-voice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      borrow[btn.dataset.borrowVoice] = Number(btn.dataset.borrowDir);
+      document.querySelectorAll(`[data-borrow-voice="${btn.dataset.borrowVoice}"]`)
+        .forEach((b) => b.classList.toggle('active', b === btn));
+      hintEl.textContent = `Borrow ${btn.dataset.borrowVoice}: ${E.borrowDirName(Number(btn.dataset.borrowDir))} (applies to the next trigger).`;
     });
   });
   document.querySelectorAll('[data-preset]').forEach((btn) => {

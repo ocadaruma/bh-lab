@@ -2,7 +2,7 @@
 // Node self-test: port of representative cases from tests/chord_engine_test.cpp.
 // Run: node docs/demo/engine.test.js
 const E = require('./engine.js');
-const { ScaleFamily: SF, Voicing: V } = E;
+const { ScaleFamily: SF, Voicing: V, BorrowDir: B, NO_BORROW } = E;
 
 let failures = 0;
 function mask(offsets) { let m = 0; for (const o of offsets) m |= 1 << (o % 12); return m; }
@@ -73,6 +73,42 @@ expectTrue('root past range (128)', E.buildStackedChord(c6, 128, V.Close).count 
 const dc = { family: SF.DimComb, keyPc: 0 };
 expectChord('A4 on top of combination', E.buildStackedChord(dc, 69, V.Close), [60, 63, 66, 69]);
 expectChord('Bb4 on top of combination', E.buildStackedChord(dc, 70, V.Close), [61, 64, 67, 70]);
+
+// --- borrowing (port of the borrowing section of tests/chord_engine_test.cpp) ---
+// BorrowSettings fields are labelled from the top: top, second, third, fourth.
+const topNext = { top: B.Next };
+const topPrev = { top: B.Prev };
+const topSecondNext = { top: B.Next, second: B.Next };
+const fourthNext = { fourth: B.Next };
+const fourthPrev = { fourth: B.Prev };
+const coincident = { third: B.Prev, second: B.Next, top: B.Prev };
+
+expectTrue('no borrow equals buildStackedChord',
+  JSON.stringify(E.buildBorrowedChord(c6, 64, V.Close, NO_BORROW).notes) === JSON.stringify([55, 57, 60, 64]));
+expectTrue('undefined borrow equals no borrow',
+  JSON.stringify(E.buildBorrowedChord(c6, 64, V.Close).notes) === JSON.stringify([55, 57, 60, 64]));
+// borrowedChordClasses: degree 0 of C6 is C E G A; top Next takes degree 1's top (B).
+expectTrue('borrowedChordClasses top Next', JSON.stringify(E.borrowedChordClasses(c6, 0, topNext)) === JSON.stringify([0, 4, 7, 11]));
+expectTrue('borrowedChordClasses no borrow', JSON.stringify(E.borrowedChordClasses(c6, 0, NO_BORROW)) === JSON.stringify([0, 4, 7, 9]));
+// Top borrowed Next: B4 triggers C E G B instead of the dim chord.
+expectChord('top borrowed next: B4 on top of C6', E.buildBorrowedChord(c6, 71, V.Close, topNext), [60, 64, 67, 71]);
+expectTrue('top borrowed next: degree 0', E.buildBorrowedChord(c6, 71, V.Close, topNext).degree === 0);
+expectChord('top borrowed next + drop2: B4 on top of C6', E.buildBorrowedChord(c6, 71, V.Drop2, topNext), [55, 60, 64, 71]);
+expectTrue('top borrowed next: C#4 passes through', E.buildBorrowedChord(c6, 61, V.Close, topNext).count === 0);
+// Top borrowed Prev: the A4 chord becomes D F Ab A.
+expectChord('top borrowed prev: A4 on top of C6', E.buildBorrowedChord(c6, 69, V.Close, topPrev), [62, 65, 68, 69]);
+// Top and 2nd borrowed Next.
+expectChord('top+2nd borrowed next: B4 on top of C6', E.buildBorrowedChord(c6, 71, V.Close, topSecondNext), [60, 64, 68, 71]);
+expectChord('top+2nd borrowed next: A4 on top of C6', E.buildBorrowedChord(c6, 69, V.Close, topSecondNext), [59, 62, 67, 69]);
+// 4th borrowed Next: A4 stack's bottom becomes D; trigger keys unchanged.
+expectChord('4th borrowed next: A4 on top of C6', E.buildBorrowedChord(c6, 69, V.Close, fourthNext), [62, 64, 67, 69]);
+expectChord('4th borrowed next: B4 on top of C6', E.buildBorrowedChord(c6, 71, V.Close, fourthNext), [64, 65, 68, 71]);
+expectChord('4th borrowed prev: A4 on top of C6', E.buildBorrowedChord(c6, 69, V.Close, fourthPrev), [59, 64, 67, 69]);
+// A borrowed voice can coincide with the top (two voices on one key).
+expectChord('coincident 2nd stays on top: close', E.buildBorrowedChord(c6, 72, V.Close, coincident), [65, 67, 72, 72]);
+expectChord('coincident 2nd stays on top: drop2', E.buildBorrowedChord(c6, 72, V.Drop2, coincident), [60, 65, 67, 72]);
+// Borrowing on the combination of diminished.
+expectChord('combo: top borrowed next: Bb4', E.buildBorrowedChord(dc, 70, V.Close, topNext), [60, 63, 66, 70]);
 
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log('all chord engine tests passed');

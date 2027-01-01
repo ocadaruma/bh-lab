@@ -50,7 +50,7 @@
   </div>
 
   <div class="arp-controls">
-    <button type="button" id="arp-toggle" aria-pressed="false">Arpeggiate</button>
+    <button type="button" id="arp-toggle" aria-pressed="false">Arpeggiate (one pass)</button>
     <label>Tempo <input type="range" id="arp-tempo" min="60" max="200" step="1" value="96"> <span id="arp-tempo-out">96 BPM</span></label>
     <label>Pattern
       <select id="arp-pattern">
@@ -68,6 +68,18 @@
     <button type="button" data-voicing="2">Drop3</button>
     <button type="button" data-voicing="3">Drop2&amp;4</button>
   </div>
+
+  <section class="borrow" aria-label="Borrow per voice">
+    <span class="picker-label">Borrow <span class="muted">(per voice, from the top — borrowed from the chord above/below in the scale; applies to the next trigger)</span></span>
+    <div class="borrow-row" data-borrow-row="top"><span class="borrow-name">Top</span>
+      <span class="segmented"><button type="button" data-borrow-voice="top" data-borrow-dir="1">◀ Prev</button><button type="button" data-borrow-voice="top" data-borrow-dir="0" class="active">— None</button><button type="button" data-borrow-voice="top" data-borrow-dir="2">Next ▶</button></span></div>
+    <div class="borrow-row" data-borrow-row="second"><span class="borrow-name">2nd</span>
+      <span class="segmented"><button type="button" data-borrow-voice="second" data-borrow-dir="1">◀ Prev</button><button type="button" data-borrow-voice="second" data-borrow-dir="0" class="active">— None</button><button type="button" data-borrow-voice="second" data-borrow-dir="2">Next ▶</button></span></div>
+    <div class="borrow-row" data-borrow-row="third"><span class="borrow-name">3rd</span>
+      <span class="segmented"><button type="button" data-borrow-voice="third" data-borrow-dir="1">◀ Prev</button><button type="button" data-borrow-voice="third" data-borrow-dir="0" class="active">— None</button><button type="button" data-borrow-voice="third" data-borrow-dir="2">Next ▶</button></span></div>
+    <div class="borrow-row" data-borrow-row="fourth"><span class="borrow-name">4th</span>
+      <span class="segmented"><button type="button" data-borrow-voice="fourth" data-borrow-dir="1">◀ Prev</button><button type="button" data-borrow-voice="fourth" data-borrow-dir="0" class="active">— None</button><button type="button" data-borrow-voice="fourth" data-borrow-dir="2">Next ▶</button></span></div>
+  </section>
 
   <p id="zone-legend"></p>
   <div class="scroll-controls">
@@ -101,13 +113,14 @@
        octave: <code>C3 G3 A3 E4</code>.</p>
     <h3>What this demo does — and doesn't — port</h3>
     <p>Ported faithfully from <code>src/chord_engine.cpp</code>: the family tables, scale identification,
-       skip-one stacking, and all four voicings. Out of scope for this MVP (as in the plugin, they sit on
-       top of that pipeline): <strong>borrowing, inversion, contrary motion, custom/recorded scales</strong>,
-       per-voice MIDI channel routing. No-match behaviour follows the engine:
-       the last valid selection is kept while notes are held.</p>
+       skip-one stacking, all four voicings, and borrowing (Prev / None / Next per voice, applied
+       before the trigger check). Not ported: <strong>inversion, borrow revert-on-release, contrary
+       motion, custom/recorded scales</strong> and per-voice MIDI channel routing. Releasing a trigger
+       simply stops its chord — a borrowed chord is never reverted by pressing an un-borrowed note.
+       No-match behaviour follows the engine: the last valid selection is kept while notes are held.</p>
     <p>Presentation only (not in the engine): the default scale and picker, the Pluck/Pad/Bell/Keys
        synth presets with shared reverb and delay, pointer-velocity, a 10–30 ms strum spread, and the
-       arpeggiator (16th notes, cycling while held).</p>
+       arpeggiator (16th notes, one pass per trigger).</p>
   </article>
 
   <footer>

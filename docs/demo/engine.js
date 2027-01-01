@@ -14,10 +14,13 @@
  *     named (even) degrees tried before diminished (odd) degrees, then
  *     Close / Drop2 / Drop3 / Drop2&4 voicing. Voices below key 0 are dropped.
  *     Out-of-scale / out-of-range triggers return an empty chord.
+ *   - Borrowing: buildBorrowedChord() applies borrowedChordClasses() before
+ *     the trigger check, exactly as in the C++ engine (root inversion only).
  *
- * Deliberately NOT ported (documented on the page): borrowing, inversion,
- * contrary motion, custom/recorded scales, per-voice velocity and MIDI
- * channel routing. Those all sit on top of the pipeline above in the plugin.
+ * Deliberately NOT ported (documented on the page): inversion, borrow
+ * revert-on-release (buildOverrideChord / isCancelledBorrowVoice), contrary
+ * motion, custom/recorded scales, per-voice velocity and MIDI channel
+ * routing. Those sit on top of the pipeline above in the plugin.
  * This module is a plain script: it loads in the browser (global BhlEngine)
  * and in Node (module.exports) so engine.test.js can run it unchanged.
  */
@@ -33,6 +36,11 @@
   const ScaleFamily = { Major6: 0, Minor6: 1, Seven: 2, SevenB5: 3, DimComb: 4, Custom: 5, Count: 6 };
   // VoicingType order as in chord_engine.h.
   const Voicing = { Close: 0, Drop2: 1, Drop3: 2, Drop2_4: 3, Count: 4 };
+  // BorrowDir order as in chord_engine.h. BorrowSettings fields are labelled
+  // from the top: top, second (2nd from the top), third, fourth (bottom).
+  const BorrowDir = { None: 0, Prev: 1, Next: 2, Count: 3 };
+  const NO_BORROW = { top: BorrowDir.None, second: BorrowDir.None, third: BorrowDir.None, fourth: BorrowDir.None };
+  const BORROW_NAMES = ['None', 'Prev', 'Next'];
 
   // kFamilies from chord_engine.cpp: {name, shortName, offsets, named chord intervals}
   const FAMILIES = [
@@ -158,25 +166,54 @@
     return { notes: sorted, count: sorted.length };
   }
 
-  // buildStackedChord(): no borrow, root inversion. Named (even) degrees first.
-  function buildStackedChord(sel, topKey, voicing) {
-    if (!offsetsFor(sel) || topKey < 0 || topKey > 127) return { notes: [], count: 0 };
+  function degreeShift(dir) { return dir === BorrowDir.Prev ? -1 : dir === BorrowDir.Next ? 1 : 0; }
+  function normalizeBorrow(borrow) {
+    const b = borrow || {};
+    const ok = (v) => Number.isInteger(v) && v >= 0 && v < BorrowDir.Count ? v : BorrowDir.None;
+    return { top: ok(b.top), second: ok(b.second), third: ok(b.third), fourth: ok(b.fourth) };
+  }
+  // borrowedChordClasses(): port of chord_engine.cpp. Voice j (0..3, from
+  // the root) takes the same stack position from the chord one scale degree
+  // below (Prev) or above (Next) when its switch is set.
+  function borrowedChordClasses(sel, degree, borrow) {
+    const off = offsetsFor(sel);
+    if (!off || degree < 0 || degree >= SCALE_NOTE_COUNT) return [0, 0, 0, 0];
+    const b = normalizeBorrow(borrow);
+    const rootPos = [];
+    for (let i = 0; i < SCALE_NOTE_COUNT; i++) rootPos.push(rootPositionStack(sel, i));
+    const shifts = [b.fourth, b.third, b.second, b.top]; // indexed by j, from the root
+    return shifts.map((dir, j) => rootPos[(degree + degreeShift(dir) + SCALE_NOTE_COUNT) % SCALE_NOTE_COUNT][j]);
+  }
+
+  // buildBorrowedChord(): faithful port with InversionType::Root. The degree
+  // whose borrowed top matches the pressed class wins (named/even degrees
+  // first); voicing is applied after borrowing, as in the plugin.
+  // Returns { notes, count, degree } (degree -1 when nothing matches).
+  function buildBorrowedChord(sel, topKey, voicing, borrow) {
+    if (!offsetsFor(sel) || topKey < 0 || topKey > 127) return { notes: [], count: 0, degree: -1 };
     const pc = ((topKey % 12) + 12) % 12;
     for (let parity = 0; parity < 2; parity++)
       for (let d = parity; d < SCALE_NOTE_COUNT; d += 2) {
-        const classes = rootPositionStack(sel, d);
+        const classes = borrowedChordClasses(sel, d, borrow);
         if (classes[STACKED_CHORD_NOTES - 1] % 12 === pc)
-          return stackWithVoicing(classes, topKey, voicing);
+          return Object.assign(stackWithVoicing(classes, topKey, voicing), { degree: d });
       }
-    return { notes: [], count: 0 }; // out of scale: pass through
+    return { notes: [], count: 0, degree: -1 }; // out of borrowed tops: pass through
   }
+
+  // buildStackedChord(): buildBorrowedChord with no borrowing, root inversion.
+  function buildStackedChord(sel, topKey, voicing) {
+    return buildBorrowedChord(sel, topKey, voicing, NO_BORROW);
+  }
+  function borrowDirName(dir) { return BORROW_NAMES[dir] || '?'; }
 
   return {
     SCALE_NOTE_COUNT, STACKED_CHORD_NOTES, ScaleFamily, Voicing, FAMILIES, DIM_INTERVALS,
     VOICING_NAMES, PC_NAMES, noteName, rotateMask, maskOfIntervals, lowestClass,
     scalePitchClasses, namedChordPitchClasses, scaleOffsets, offsetsFor, rootPcOf,
     absolutePitchClasses, dimChordPitchClasses, namedMaskAt, covers,
-    selectScale, rootPositionStack, buildStackedChord, stackWithVoicing, applyDropVoicing,
+    selectScale, rootPositionStack, buildStackedChord, buildBorrowedChord, borrowedChordClasses,
+    BorrowDir, NO_BORROW, borrowDirName, stackWithVoicing, applyDropVoicing,
     scaleFamilyName, scaleFamilyShortName, dimCombPairName, voicingTypeName,
   };
 });

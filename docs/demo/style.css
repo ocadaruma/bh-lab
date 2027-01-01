@@ -24,6 +24,13 @@ header p { color: var(--muted); max-width: 62ch; overflow-wrap: break-word; }
 select, input[type="range"] { min-height:44px; font-size:1rem; color:var(--ink); background:#334155; border:1px solid #475569; border-radius:8px; padding:.4rem .6rem; max-width:100%; }
 input[type="range"] { flex:1 1 140px; }
 .picker label, .arp-controls label { display:flex; align-items:center; gap:.4rem; flex-wrap:wrap; min-width:0; }
+.borrow { display:flex; flex-direction:column; gap:.4rem; background:var(--panel); border:1px solid #334155; border-radius:10px; padding:.8rem 1rem; margin:1rem 0; min-width:0; }
+.borrow-row { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; }
+.borrow-name { min-width:3rem; font-weight:700; }
+.segmented { display:flex; }
+.segmented button { min-height:44px; border-radius:0; margin-left:-1px; }
+.segmented button:first-child { border-radius:8px 0 0 8px; margin-left:0; }
+.segmented button:last-child { border-radius:0 8px 8px 0; }
 button { cursor:pointer; border:1px solid #475569; background:#334155; color:var(--ink); border-radius:8px; padding:.5rem .9rem; font-size:1rem; min-height:44px; touch-action: manipulation; }
 button.active { background: var(--accent); color:#111; border-color: var(--accent); font-weight:700; }
 button.primary { background: var(--trig); color:#111; font-weight:700; border-color: var(--trig); }
