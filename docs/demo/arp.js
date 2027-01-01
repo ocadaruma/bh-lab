@@ -37,7 +37,8 @@
   }
 
   // One pass only: returns the array of chord-note indices for exactly one
-  // pass of the pattern (the caller plays it once and stops). `count` is the
+  // pass of the pattern (the caller plays it once and stops, even if the
+  // key is released early). `count` is the
   // number of notes in the stacked chord; `rng` defaults to Math.random and
   // is only used by the 'random' pattern.
   //   up:      0,1,2,3
@@ -66,5 +67,10 @@
     return seq;
   }
 
-  return { PATTERNS, stepIntervalMs, strumDelayMs, mulberry32, createSequence };
+  // Scheduling decision for key release: an arpeggiate pass that is still
+  // running must NOT be cancelled by an early release (the pass plays to
+  // completion); ordinary (non-arp) triggers are stopped on release.
+  function releaseCancels(arpPass) { return !arpPass; }
+
+  return { PATTERNS, stepIntervalMs, strumDelayMs, mulberry32, createSequence, releaseCancels };
 });

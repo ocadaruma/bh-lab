@@ -120,7 +120,7 @@
   const triggers = new Map();
   function triggerState(triggerKey) {
     let s = triggers.get(triggerKey);
-    if (!s) { s = { voices: new Set(), arpTimer: null, arpVoice: null }; triggers.set(triggerKey, s); }
+    if (!s) { s = { voices: new Set(), arpTimer: null, arpVoice: null, arpPass: false }; triggers.set(triggerKey, s); }
     return s;
   }
   function stopVoice(v) {
@@ -292,11 +292,16 @@
 
   function playStackedChord(chord, velocity, triggerKey) {
     if (arpOn) {
-      // One pass only: play the sequence exactly once, then stop whether
-      // or not the key is still held. Early release clears the timer.
+      // One pass only: play the sequence exactly once to completion, even
+      // if the key is released early. The trigger entry is retained for the
+      // whole pass (arpPass), so press()'s triggers.has() guard ignores a
+      // re-press of the same key until the pass finishes; once the pass is
+      // done, arpPass clears and a later release stops the last voice as usual.
       const seq = Arp.createSequence(chord.count, arpPattern, Math.random);
       const stepMs = Arp.stepIntervalMs(arpBpm);
       let stepIdx = 0;
+      const state = triggerState(triggerKey);
+      state.arpPass = true;
       const step = () => {
         const s = triggers.get(triggerKey);
         if (!s) return;
@@ -304,9 +309,10 @@
         const v = startVoice(chord.notes[seq[stepIdx]], velocity, 0);
         s.voices.add(v); s.arpVoice = v;
         stepIdx++;
-        s.arpTimer = stepIdx < seq.length ? setTimeout(step, stepMs) : null;
+        if (stepIdx < seq.length) s.arpTimer = setTimeout(step, stepMs);
+        else { s.arpTimer = null; s.arpPass = false; }
       };
-      triggerState(triggerKey).arpTimer = setTimeout(step, 0); // first note immediately
+      state.arpTimer = setTimeout(step, 0); // first note immediately
       return;
     }
     // Strum: ascending 10–30 ms humanize spread, lowest note first.
@@ -337,12 +343,17 @@
       chordEl.textContent = chord.notes.map(E.noteName).join(' ');
       const borrowed = Object.values(borrow).some((d) => d !== E.BorrowDir.None);
       hintEl.textContent = arpOn
-        ? `Arpeggiating once (${arpPattern}, ${arpBpm} BPM) — ${E.voicingTypeName(voicing)}${borrowed ? ' borrowed' : ''} stack, ${E.noteName(midi)} on top.`
+        ? `Arpeggiating one full pass (${arpPattern}, ${arpBpm} BPM) — completes even if released early — ${E.voicingTypeName(voicing)}${borrowed ? ' borrowed' : ''} stack, ${E.noteName(midi)} on top.`
         : `Stacked chord (${E.voicingTypeName(voicing)}${borrowed ? ', borrowed' : ''}), ${E.noteName(midi)} on top.`;
     }
   }
   function releaseNote(midi, el) {
     el?.classList.remove('pressed');
+    const s = triggers.get(midi);
+    // Early release must NOT cancel a running arpeggiate pass: keep the
+    // trigger entry (and its timer/voices) until the pass completes.
+    // Normal non-arp voices keep their release behaviour.
+    if (!Arp.releaseCancels(Boolean(s?.arpPass))) return;
     stopTrigger(midi);
     if (midi < TRIGGER_START && heldControl.delete(midi)) refreshSelection();
   }

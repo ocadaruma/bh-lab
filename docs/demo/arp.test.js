@@ -54,5 +54,10 @@ expectTrue('strum single = 0', A.strumDelayMs(0, 1) === 0);
   expectTrue('strum ascending', d.every((v, i) => i === 0 || v > d[i - 1]));
 }
 
+// Release decision: a running arpeggiate pass must survive an early
+// release; ordinary triggers are stopped on release.
+expectTrue('release during arp pass does not cancel', A.releaseCancels(true) === false);
+expectTrue('release of normal trigger cancels', A.releaseCancels(false) === true);
+
 if (failures) { console.log(`\n${failures} test(s) failed`); process.exit(1); }
 console.log('all arp tests passed');
